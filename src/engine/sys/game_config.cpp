@@ -2,7 +2,10 @@
 
 #include "engine/sys/game_config.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#include "platform/registry.h"
+#endif
 
 #include <cctype>
 #include <cstddef>
@@ -15,7 +18,6 @@
 #include "base/core/dbg.h"
 #include "platform/run_log.h"
 #include "base/core/checked_index.h"
-#include "platform/registry.h"
 #include "base/core/no_destroy.h"
 #include "base/core/language.h"
 
@@ -26,9 +28,13 @@ namespace {
 constexpr int kFrameRatePal = 50;
 constexpr int kFrameRateNtsc = 60;
 constexpr size_t kPathBytes = 128;       // (0x80 bytes)
+constexpr size_t kOptionCopyBytes = 100; // argument_starts_with's copy of the argument
+constexpr size_t kArgumentBytes = 256;   // got_argument's copies of an option and a command line word
+#ifdef _WIN32
 constexpr DWORD kRegistryDwordBytes = 4; // the size of the language value
 constexpr DWORD kRegistryFrench = 2;     // the installer's language numbers for the two translations
 constexpr DWORD kRegistryGerman = 3;
+#endif
 
 // NOT ORIGINAL grouping - the game's configuration (0x00684FA8 the CD flag, 0x00684FB4 the frame rate, 0x007CEFA0 -
 // 0x007CEFAF the language, territory, hardware, bootstrap and NTSC flags; the path prefix 0x007CEE20). Made on first
@@ -319,11 +325,12 @@ const char* get_bootstrap_prefix() { return bootstrap() ? "THUG2\\" : kEmpty; } 
 // 0x005B6270
 void read_registry(Arguments /*unused*/)
 {
-    const char* path =
-        R"(Software\Activision\Tony Hawk's Underground 2\Install)"; // "Software\Activision\Tony Hawk's Underground 2\Install"
     hardware() = kHardwareWin32;
     get_language() = core::kLanguageEnglish;
     get_extra_memory() = false;
+#ifdef _WIN32
+    const char* path =
+        R"(Software\Activision\Tony Hawk's Underground 2\Install)"; // "Software\Activision\Tony Hawk's Underground 2\Install"
     DWORD language = 0;
     HKEY key = nullptr;
     DWORD type = 0;
@@ -349,6 +356,7 @@ void read_registry(Arguments /*unused*/)
         get_language() = core::kLanguageEnglish;
         break;
     }
+#endif
     // NOT ORIGINAL - thug2-decomp.ini [features] language= (a language code: en, fr, de...) over the registry's. The
     // scripts' text comes from Data\lang\<code>.json (an unpacked game - thug2-level-converter-core's level_port/qbts/localize.ts); the codes the game
     // has its own language for set it too, any other leaves English.

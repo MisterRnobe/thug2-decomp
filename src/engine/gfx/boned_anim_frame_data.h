@@ -53,8 +53,7 @@ static_assert(sizeof(ShortKey) == kShortKeyBytes, "layout must match the origina
 // A key with floats (formats/anim_format.h).
 using FloatKey = anim_format::FloatKey;
 
-// 0x00482970 (cdecl): 256 entries of four shorts read from `file` into `table`; false at the first short short of
-// a read.
+// 0x00482970 (cdecl): 256 entries of four shorts read from `file` into `table`. Incomplete reads leave the table intact.
 bool read_key_table(void* file, std::span<int16_t, kKeyTableEntries> table);
 
 // A position in a run of key bytes (the clip's rotation or translation keys).

@@ -15,7 +15,6 @@
 #include "formats/image_format.h"
 #include "formats/byte_stream.h"
 #include "render_pc/pc_d3d_resources.h"
-#include "platform/platform_system.h"
 #include <gsl/pointers>
 #include <array>
 #include "engine/gfx/gpu.h"
@@ -29,12 +28,13 @@ namespace {
 // The image's header: image_format.h (read through its reader).
 using image_format::ImageHeader;
 
-// The swizzled texels into rows and 8-bit indices through a palette (the platform layer's).
+// The swizzled texels into rows and 8-bit indices through a palette.
 void unswizzle(void* out, const void* in, uint32_t width, uint32_t height, uint32_t bytes_per_pixel)
 {
     const size_t bytes = static_cast<size_t>(width) * height * bytes_per_pixel;
-    os_layer::unswizzle(std::span<uint8_t>(static_cast<uint8_t*>(out), bytes),
-                        std::span<const uint8_t>(static_cast<const uint8_t*>(in), bytes), {.width = static_cast<int>(width), .height = static_cast<int>(height), .bytes_per_texel_ = bytes_per_pixel});
+    image_format::unswizzle(std::span<uint8_t>(static_cast<uint8_t*>(out), bytes),
+                           std::span<const uint8_t>(static_cast<const uint8_t*>(in), bytes), width, height,
+                           bytes_per_pixel);
 }
 void expand_palette(void* out, const void* indices, uint32_t size, const void* palette)
 {

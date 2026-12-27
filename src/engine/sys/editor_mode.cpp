@@ -2,9 +2,6 @@
 
 #include "engine/sys/editor_mode.h"
 
-#include <windows.h>
-
-#include <array>
 #include <cstddef>
 #include <string>
 
@@ -16,8 +13,6 @@
 namespace sys::editor_mode {
 
 namespace {
-
-constexpr std::size_t kValueSize = 128;
 
 bool& mode_on()
 {
@@ -56,9 +51,7 @@ bool requested()
         if (has_flag(line, "edit") || line.find("--edit=") != std::string::npos) {
             return true;
         }
-        return !platform::ini_text(game_folder_path("thug2-decomp.ini").c_str(), "features", "edit_level", "",
-                                   kValueSize - 1)
-                    .empty();
+        return !config_text("features", "edit_level", "").empty();
     }();
     return kAsked;
 }

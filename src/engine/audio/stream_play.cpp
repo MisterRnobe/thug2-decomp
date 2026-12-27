@@ -3,7 +3,8 @@
 #include "engine/audio/stream.h"
 #include "engine/file/disk.h"
 
-#include <windows.h>
+#include "engine/file/file_load.h"
+#include "platform/run_log.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -34,7 +35,7 @@ constexpr size_t kStreamBufferBytes = 0x14000;   // each stream's buffer
 constexpr size_t kPathSize = 256;
 constexpr int kMaxSeekDistance = 5;              // frames a seek can be off before the movie jumps
 
-HANDLE stream_lock() { return wad_state().stream_lock(); }
+
 fs::DiskFile* get_wad_file() { return wad_state().wad_file(); }
 
 // NOT ORIGINAL grouping - the last music track and streams played and their read buffers. Made on first use, never
@@ -97,7 +98,7 @@ void set_started(StreamSlot& slot, bool started)
 // Freed now if it may go, else asked to stop (update_streams frees it later).
 void halt(StreamSlot& slot)
 {
-    WaitForSingleObject(stream_lock(), INFINITE);
+    std::lock_guard lock(stream_mutex());
     if (slot.get_playing()) {
         const bool ready = slot.wad() ? audio::WadStream::ready_to_free() : audio::BinkStream::ready_to_free();
         if (ready) {
@@ -108,7 +109,6 @@ void halt(StreamSlot& slot)
             slot.bink()->set_stop_requested(true);
         }
     }
-    ReleaseMutex(stream_lock());
 }
 
 } // namespace
@@ -125,7 +125,7 @@ bool load_music_track(uint32_t checksum)
     if (music.get_playing()) {
         return false;
     }
-    WaitForSingleObject(stream_lock(), INFINITE);
+    std::lock_guard lock(stream_mutex());
     music.fabricate(1, false, 1);
     // NOT ORIGINAL (round C4MUSIC): the data overlay's music first - a ported career's songs, which the converters put
     // in their streams\music and make_menu_level installs there (music_player.h use_soundtrack) -, then the game's.
@@ -133,7 +133,11 @@ bool load_music_track(uint32_t checksum)
     std::array<char, kPathSize> name{};
     text::format_to(name, "%s%.8x.bik", R"(streams\music\)", checksum);
     if (!frontend::data_overlay::get_overlay_path(name.data(), path)) {
+#ifdef __APPLE__
+        file::make_disk_path(std::span(path).first<file::kDiskPathSize>(), name.data());
+#else
         text::format_to(path, "%s%s%s", data_root(), R"(data\)", name.data());
+#endif
     }
     const Result result = music.bink() ? music.bink()->unseal(path.data()) : -1;
     if (music.wad()) {
@@ -142,15 +146,14 @@ bool load_music_track(uint32_t checksum)
         music.bink()->change_loudness(music.volume());
     }
     if (result != 0) {
+        get_log("audio: could not open music %s", path.data());
         music.dealloc();
-        ReleaseMutex(stream_lock());
         return false;
     }
     if (music.paused()) {
         music.set_paused(true);
         freeze_stream(music);
     }
-    ReleaseMutex(stream_lock());
     return true;
 }
 
@@ -192,6 +195,7 @@ bool play_user_track(int soundtrack, int track)
     if (music.get_playing()) {
         return false;
     }
+    std::lock_guard lock(stream_mutex());
     music.fabricate(0, false, 1);
     Hdl file = open_user_track(soundtrack, track);
     if (file == fs::no_file() || !music.wad()) {
@@ -213,7 +217,7 @@ void platform_stop_music() { halt(music_slot()); }
 // 0x00453400
 int platform_set_music_volume(float volume)
 {
-    WaitForSingleObject(stream_lock(), INFINITE);
+    std::lock_guard lock(stream_mutex());
     StreamSlot& music = music_slot();
     if (music.get_playing()) {
         music.set_volume(volume);
@@ -223,7 +227,6 @@ int platform_set_music_volume(float volume)
             music.bink()->change_loudness(volume);
         }
     }
-    ReleaseMutex(stream_lock());
     return 1;
 }
 
@@ -233,8 +236,11 @@ void sync_music_to_time(float seconds)
     if (!music_slot().get_playing()) {
         return;
     }
-    WaitForSingleObject(stream_lock(), INFINITE);
-    media::MovieHeader* bink = music_slot().bink()->bink(); // (a WadStream, or a paused Bink stream, would crash here)
+    std::lock_guard lock(stream_mutex());
+    media::MovieHeader* bink = music_slot().bink() ? music_slot().bink()->bink() : nullptr; // (a WadStream, or a paused Bink stream, would crash here)
+    if (!bink) {
+        return;
+    }
     const int frame =
         ftol(X87(bink->frame_rate_) * seconds / X87(bink->frame_rate_div_));
     uint32_t off = bink->frame_num_ - static_cast<uint32_t>(frame);
@@ -244,7 +250,6 @@ void sync_music_to_time(float seconds)
     if (static_cast<int>(off) > kMaxSeekDistance) {
         media::movie().go_to(bink, {.frame = static_cast<uint32_t>(frame), .flags = 1});
     }
-    ReleaseMutex(stream_lock());
 }
 
 // --- The sound streams -------------------------------------------------------------------------------------
@@ -252,7 +257,7 @@ void sync_music_to_time(float seconds)
 // 0x00453DF0
 bool change_stream_loudness(const StreamGain* volume, int slot_index)
 {
-    WaitForSingleObject(stream_lock(), INFINITE);
+    std::lock_guard lock(stream_mutex());
     StreamSlot& slot = core::at(stream_slots(), slot_index);
     if (slot.get_playing()) {
         create_sound_manager();
@@ -292,7 +297,6 @@ bool change_stream_loudness(const StreamGain* volume, int slot_index)
         }
         release_sound_manager();
     }
-    ReleaseMutex(stream_lock());
     return true;
 }
 
@@ -318,7 +322,7 @@ bool load_stream(uint32_t checksum, int slot_index, const StreamGain* volume, in
     if (stream_status(slot_index) != 1) {
         return false;
     }
-    WaitForSingleObject(stream_lock(), INFINITE);
+    std::lock_guard lock(stream_mutex());
     StreamSlot& slot = core::at(stream_slots(), slot_index);
     slot.fabricate(1, true, plays);
     if (preload) {
@@ -328,17 +332,19 @@ bool load_stream(uint32_t checksum, int slot_index, const StreamGain* volume, in
     if (pack_wad) {
         text::format_to(path, "%s", pack_wad);
     } else {
+#ifdef __APPLE__
+        file::make_disk_path(path, "streams/pcm/pcm.wad");
+#else
         text::format_to(path, "%s%s", data_root(), R"(data\streams\pcm\pcm.wad)");
+#endif
     }
     if (slot.unseal(checksum, path.data(), get_wad_file(), offset, size, stream_buffer(slot_index)) != 0) {
         slot.dealloc();
-        ReleaseMutex(stream_lock());
         return false;
     }
     if (volume) {
         change_stream_loudness(volume, slot_index);
     }
-    ReleaseMutex(stream_lock());
     return true;
 }
 

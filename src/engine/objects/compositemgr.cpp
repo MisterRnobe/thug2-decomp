@@ -1,3 +1,11 @@
+#include "platform/ipad_algorithm_audit.h"
+#ifdef IPAD_ENTITY_DENSE
+#include "engine/objects/dense_walk.h"
+#include <SDL3/SDL_log.h>
+#endif
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The composite object manager and the COIM heap (compositemgr.h).
 
 #include "engine/objects/compositemgr.h"
@@ -181,6 +189,9 @@ GameEntity* object_of(memory::ListNode* node) { return node ? static_cast<GameEn
 template <typename Visit>
 void walk_objects(ObjectHubBase* manager, Visit visit)
 {
+#ifdef IPAD_ALGORITHM_AUDIT
+    ipad_audit::add(ipad_audit::tickWalks);
+#endif
     uint32_t bit = 1;
     while (manager->walking() & bit) {
         bit <<= 1;
@@ -188,6 +199,9 @@ void walk_objects(ObjectHubBase* manager, Visit visit)
     manager->walking() |= bit;
     for (memory::ListNode* node = get_next_node(&manager->entities()); node && node->data();
          node = get_next_node(node)) {
+#ifdef IPAD_ALGORITHM_AUDIT
+        ipad_audit::add(ipad_audit::cleared);
+#endif
         static_cast<Entity*>(node->data())->visited_mask() &= ~bit;
     }
     for (bool again = true; again; again = manager->restart_walks() & bit) {
@@ -197,9 +211,15 @@ void walk_objects(ObjectHubBase* manager, Visit visit)
         while (object) {
             memory::ListNode* next_node = get_next_node(node);
             GameEntity* next = object_of(next_node);
+#ifdef IPAD_ALGORITHM_AUDIT
+            ipad_audit::add(ipad_audit::scanned);
+#endif
             if (!(object->visited_mask() & bit)) {
                 object->visited_mask() |= bit;
                 visit(object);
+#ifdef IPAD_ALGORITHM_AUDIT
+                if (manager->restart_walks() & bit) ipad_audit::add(ipad_audit::restarts);
+#endif
                 if (manager->restart_walks() & bit) {
                     break;
                 }
@@ -329,6 +349,64 @@ GameEntity* EntityHub::spawn_entity_from_node(script::Array* components, script:
     return made;
 }
 
+#ifdef IPAD_ENTITY_DENSE
+using TickOrder = DenseWalk<ObjectHubBase,GameEntity>;
+static TickOrder& tick_order()
+{
+    static core::NoDestroy<TickOrder> cache;
+    return cache.get();
+}
+void invalidate_tick_order(ObjectHubBase* manager) { tick_order().invalidate(manager); }
+
+static void profile_walk(ObjectHubBase* manager)
+{
+    auto& order = tick_order();
+    auto enumerate = [manager](auto emit) {
+        for (auto node = get_next_node(&manager->entities()); object_of(node); node = get_next_node(node))
+            emit(object_of(node));
+    };
+    static unsigned ticks{}, checks{}, errors{}, objects{}, visited{};
+    static uint64_t listNs{}, denseNs{}, updateNs{};
+    const auto start = mach_absolute_time();
+    auto update = [](GameEntity* p){ ++visited; update_composite_object(p); };
+    if (IPAD_ENTITY_DENSE)
+        order.walk(manager,enumerate,update);
+    else
+        walk_objects(manager,update);
+    updateNs += ipad_tick::elapsedNs(start);
+    if (++ticks % 60 != 0) return;
+
+    // Sample both traversal paths without ticking game logic twice. Both
+    // leave the top-level visited bit set, as the completed tick did.
+    order.prepare(manager,enumerate);
+    if (!order.matches(enumerate)) {
+        ++errors;
+        order.invalidate(manager);
+        order.prepare(manager,enumerate);
+    }
+    unsigned count[2]{};
+    uintptr_t hash[2]{};
+    for (unsigned pass=0; pass<2; ++pass) {
+        const unsigned dense = pass ^ (checks & 1);
+        auto touch = [&](GameEntity* p){
+            ++count[dense];
+            hash[dense] = hash[dense]*33 + reinterpret_cast<uintptr_t>(p);
+        };
+        const auto before = mach_absolute_time();
+        if (dense) order.walk(manager,enumerate,touch);
+        else walk_objects(manager,touch);
+        (dense ? denseNs : listNs) += ipad_tick::elapsedNs(before);
+    }
+    if (hash[0]!=hash[1] || count[0]!=count[1]) ++errors;
+    objects += count[0];
+    ++checks;
+    if (ticks % 240 == 0)
+        SDL_Log("entitywalk %u %u %u %u %u %u %u %u %llu %llu %llu", unsigned(IPAD_ENTITY_DENSE),
+                ticks, visited, order.builds, order.restarts, checks, objects, errors,
+                (unsigned long long)listNs, (unsigned long long)denseNs, (unsigned long long)updateNs);
+}
+#endif
+
 // 0x0045F4A0
 void EntityHub::tick_frame()
 {
@@ -336,7 +414,20 @@ void EntityHub::tick_frame()
     // too; only the ones made after it are left for tick_made_this_frame)
     walked_ = false;
     made_since_walk_.clear();
-    walk_objects(this, [](GameEntity* object) { update_composite_object(object); });
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::objects);
+    ipad_tick::sampleComponents = ipad_tick::recording && ++ipad_tick::entityTicks % 7 == 0;
+    if (ipad_tick::sampleComponents)
+        ++ipad_tick::sampledTicks;
+#endif
+#ifdef IPAD_ENTITY_DENSE
+    if (!walking()) profile_walk(this);
+    else
+#endif
+        walk_objects(this, [](GameEntity* object) { update_composite_object(object); });
+#ifdef IPAD_TICK_PROFILE
+    ipad_tick::sampleComponents = false;
+#endif
     walked_ = true;
 }
 

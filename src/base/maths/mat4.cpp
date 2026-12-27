@@ -1,5 +1,8 @@
 #include "base/maths/x87.h"
 #include "base/maths/mat4.h"
+#if defined(THUG2_IOS_LEGACY) && defined(__ARM_NEON)
+#include "base/maths/matrix_neon.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -74,6 +77,9 @@ Mat4& get_multiply(Mat4& out, const Mat4& a, const Mat4& b)
 void matrix_multiply(std::span<float, kMatrixFloats> out, std::span<const float, kMatrixFloats> a,
                      std::span<const float, kMatrixFloats> b)
 {
+#if defined(THUG2_IOS_LEGACY) && defined(__ARM_NEON)
+    multiply_neon(out.data(), a.data(), b.data());
+#else
     constexpr int kSide = 4;    // rows and columns
     constexpr int kLastRow = 3; // (summed in pairs, as row 0)
     std::array<float, kMatrixFloats> product{};
@@ -88,6 +94,7 @@ void matrix_multiply(std::span<float, kMatrixFloats> out, std::span<const float,
         }
     }
     std::ranges::copy(product, out.begin());
+#endif
 }
 
 void matrix_multiply(Mat4* out, const Mat4* a, const Mat4* b)

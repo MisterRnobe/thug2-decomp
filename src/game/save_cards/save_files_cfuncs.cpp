@@ -309,9 +309,11 @@ bool mem_card_file_exists(Struct* params, Context context)
     FileLoad* file = card->unseal(path.data(), 1, 0);
     if (!file) {
         // (on the PC, the file that wouldn't open is removed - by the type's name made above)
+#ifndef __APPLE__
         if (os_layer() == 4) {
             save_cards::SaveCard::remove_file(type_file_name);
         }
+#endif
         return false;
     }
     const int size = static_cast<int>(file->seek_to({.offset = 0, .origin = 2}));
@@ -437,25 +439,25 @@ uint32_t listed_file_type(const FileLoad* file, int folder_length)
         sound::update_voice_states();
         const std::string_view label(file->label().data());
         const char* extension = label.size() >= 4 ? label.substr(label.size() - 4).data() : label.data();
-        if (_stricmp(extension, ".NWS") == 0) {
+        if (text::compare_caseless(extension, ".NWS") == 0) {
             return kSaveNetworkSettings;
         }
-        if (_stricmp(extension, ".SKA") == 0) {
+        if (text::compare_caseless(extension, ".SKA") == 0) {
             return kSaveOptionsAndPros;
         }
-        if (_stricmp(extension, ".PRK") == 0) {
+        if (text::compare_caseless(extension, ".PRK") == 0) {
             return kSavePark;
         }
-        if (_stricmp(extension, ".CAS") == 0) {
+        if (text::compare_caseless(extension, ".CAS") == 0) {
             return kSaveCas;
         }
-        if (_stricmp(extension, ".CAT") == 0) {
+        if (text::compare_caseless(extension, ".CAT") == 0) {
             return kSaveCat;
         }
-        if (_stricmp(extension, ".GOA") == 0) {
+        if (text::compare_caseless(extension, ".GOA") == 0) {
             return kSaveCreatedGoals;
         }
-        if (_stricmp(extension, ".GRF") == 0) {
+        if (text::compare_caseless(extension, ".GRF") == 0) {
             return kSaveCreatedGraphic;
         }
         return 0;
@@ -483,13 +485,14 @@ void describe_listed_file(Struct* entry, SaveCard* card, std::array<char, kSaveD
         mark_corrupt(entry, kDamagedFile);
     } else {
         opened->seek_to({.offset = 0, .origin = 0});
-        opened->get_take_in(listed_file().data(), static_cast<int>(kListedFileBytes));
-        util::ByteReader reader(listed_file().data(), sizeof(listed_file()));
+        const int bytes = opened->get_take_in(listed_file().data(), static_cast<int>(kListedFileBytes));
+        util::ByteReader reader(listed_file().data(), static_cast<size_t>(bytes));
         SaveFileHeader listed_header;
         read_save_file_header(reader, &listed_header);
         const uint8_t* listed_summary = reader.cursor();
         const int summary_size = listed_header.summary_size;
-        const bool bad = summary_size > kMaxSummarySize ||
+        const bool bad = !reader.ok() || summary_size <= 0 || summary_size > kMaxSummarySize ||
+                         static_cast<size_t>(summary_size) > reader.remaining() ||
                          checksums::generate_crc_from_buffer(listed_summary, summary_size) != listed_header.summary_crc;
         const int size = static_cast<int>(opened->seek_to({.offset = 0, .origin = 2}));
         entry->put_int(checksums::Name{kTotalFileSize}, save_blocks(checksums::Name{type}, size)); // total_file_size
@@ -677,10 +680,14 @@ bool write_save_file(const SaveWrite& save)
     file_header.summary_size = static_cast<int>(summary_size);
     const std::span<uint8_t> body = std::span<uint8_t>(header, total).subspan(kSaveFileHeaderSize);
     const bool pc = os_layer() == 4 || os_layer() == 7;
-    script::emit_into_buffer(summary, body.data(), summary_size, false, pc ? keep_sound_going : nullptr);
+    if (script::emit_into_buffer(summary, body.data(), summary_size, false, pc ? keep_sound_going : nullptr) != summary_size) {
+        return false;
+    }
     file_header.summary_crc = checksums::generate_crc_from_buffer(body.data(), static_cast<int>(summary_size));
     const std::span<uint8_t> main_part = body.subspan(summary_size);
-    script::emit_into_buffer(contents, main_part.data(), main_size, false, nullptr);
+    if (script::emit_into_buffer(contents, main_part.data(), main_size, false, nullptr) != main_size) {
+        return false;
+    }
     if (type == kSaveNetworkSettings) {
         for (uint8_t& byte : main_part.first(main_size)) {
             byte += kSaveFileMask; // (read back with the mask taken off)
@@ -717,6 +724,9 @@ void keep_sound_going()
 // 0x005A97E0
 bool save_to_memory_card(Struct* params, Context /*context*/)
 {
+    if (!the_card()) {
+        return false;
+    }
     if (os_layer() == game_config::kHardwareGameCube) {
         create_temporary_mem_card_pools(nullptr, script::Context());
     }
@@ -771,7 +781,8 @@ bool save_to_memory_card(Struct* params, Context /*context*/)
     const uint32_t main_size = script::measure_buffer_bytes(contents, static_cast<uint32_t>(file_size));
     const uint32_t summary_size = script::measure_buffer_bytes(summary, kMaxSummarySize);
     const uint32_t total = main_size + summary_size + kSaveFileHeaderSize;
-    const uint32_t padding_size = static_cast<uint32_t>(file_size) - total;
+    const bool fits = main_size != 0 && summary_size != 0 && total <= static_cast<uint32_t>(file_size);
+    const uint32_t padding_size = fits ? static_cast<uint32_t>(file_size) - total : 0;
     if (padding_size != 0 && os_layer() != game_config::kHardwareGameCube) {
         padding = static_cast<uint8_t*>(memory::alloc_block(padding_size));
         if (padding_size > 0) {
@@ -780,7 +791,7 @@ bool save_to_memory_card(Struct* params, Context /*context*/)
     }
     SaveCard* card = the_card();
     // (the second test is a card method that's the shared always-true stub, 0x005B9760)
-    if (card && stubs::return_true()) {
+    if (fits && card && stubs::return_true()) {
         std::array<char, kSavePathBytes> path{};
         bool named = true;
         switch (os_layer()) {
@@ -793,7 +804,7 @@ bool save_to_memory_card(Struct* params, Context /*context*/)
         case 4:
         case game_config::kHardwareWin32: {
             core::at(path, 0) = '\0';
-            text::copy_unbounded(path.data(), get_type_file_name(type, name));
+            named = text::format_to(path, "%s", get_type_file_name(type, name)) < path.size();
             break;
         }
         default:
@@ -832,7 +843,7 @@ bool save_to_memory_card(Struct* params, Context /*context*/)
         if (!file->drain()) {
             saved = false;
         }
-        if (!file->shut()) {
+        if (!file->shut(saved)) {
             saved = false;
         }
         delete_file_handle(file);

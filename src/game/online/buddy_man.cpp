@@ -4,7 +4,9 @@
 #include "game/online/buddy_man.h"
 #include "platform/gamespy.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -339,6 +341,7 @@ FriendsManager::~FriendsManager()
 // 0x0054A1A0
 void FriendsManager::log_in()
 {
+#if defined(_WIN32) || defined(THUG2_MACOS_GAMESPY)
     if (authenticated_) {
         log_off();
     }
@@ -346,31 +349,42 @@ void FriendsManager::log_in()
     cur_phase_ = 2;
     login_start() = frame_clock::get_time();
     get_run("log_in_profile");
+#ifdef _WIN32
     DWORD id = 0;
     HANDLE thread = CreateThread(nullptr, net::kSdkThreadStackBytes, kLoginThread, this, CREATE_SUSPENDED, &id);
     net_game_state().online_hub()->set_room_id(id);
     ResumeThread(thread); // (the handle is never closed)
+#else
+    kLoginThread(this);
+#endif
     if (!task_->is_on_task_list()) {
         get_logic_tasks()->queue_job(task_.get());
     }
     pop_heap();
+#endif
 }
 
 // 0x0054A5C0
 void FriendsManager::spawn_account()
 {
+#if defined(_WIN32) || defined(THUG2_MACOS_GAMESPY)
     if (authenticated_) {
         log_off();
     }
     cur_phase_ = 1;
     login_start() = frame_clock::get_time();
     push_top_down();
+#ifdef _WIN32
     DWORD id = 0;
     HANDLE thread = CreateThread(nullptr, net::kSdkThreadStackBytes, &create_profile_thread, this, CREATE_SUSPENDED, &id);
     net_game_state().online_hub()->set_room_id(id);
     ResumeThread(thread);
+#else
+    create_profile_thread(this);
+#endif
     get_logic_tasks()->queue_job(task_.get()); // (not checked for being in the list already, unlike LogIn)
     pop_heap();
+#endif
 }
 
 // 0x00549B90
@@ -919,6 +933,7 @@ bool is_already_my_buddy(script::Struct* params, script::Context /*context*/)
 // 0x0054A250: log in if the profile_success preference is boolean_true (else false).
 bool profile_log_in(script::Struct* /*params*/, script::Context /*context*/)
 {
+#if defined(_WIN32) || defined(THUG2_MACOS_GAMESPY)
     prefs::Preferences* prefs = net_game_state().online_hub()->settings().get_online_settings();
     if (prefs->get_preference_checksum({.preference = get_checksums("profile_success"),
                                         .field = get_checksums("checksum")}) != get_checksums("boolean_true")) {
@@ -926,6 +941,9 @@ bool profile_log_in(script::Struct* /*params*/, script::Context /*context*/)
     }
     get_buddies()->log_in();
     return true;
+#else
+    return false;
+#endif
 }
 
 // 0x0054A2B0
@@ -938,8 +956,12 @@ bool fill_prospective_buddy_list(script::Struct* /*params*/, script::Context /*c
 // 0x0054A650
 bool spawn_account(script::Struct* /*params*/, script::Context /*context*/)
 {
+#if defined(_WIN32) || defined(THUG2_MACOS_GAMESPY)
     get_buddies()->spawn_account();
     return true;
+#else
+    return false;
+#endif
 }
 
 } // namespace online

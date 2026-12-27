@@ -5,6 +5,9 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#ifdef THUG2_IOS_LEGACY
+#include <xlocale.h>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -310,9 +313,18 @@ std::string float_digits(double value, std::chars_format form, int precision)
 {
     // (the longest: 309 integer digits of DBL_MAX, the point, the places, an exponent)
     std::string text(static_cast<size_t>(precision) + std::numeric_limits<double>::max_exponent10 + kFloatDigitsSlack, '\0');
+#ifdef THUG2_IOS_LEGACY
+    // Floating-point to_chars requires iOS 16.3. Keep the decimal separator independent of device settings.
+    static locale_t numeric_locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    const int count = snprintf_l(text.data(), text.size(), numeric_locale,
+                                 form == std::chars_format::fixed ? "%.*f" : "%.*e", precision, value);
+    if (count < 0 || static_cast<size_t>(count) >= text.size()) return {};
+    text.resize(static_cast<size_t>(count));
+#else
     const auto converted = std::to_chars(text.data(), std::next(text.data(), static_cast<std::ptrdiff_t>(text.size())),
                                          value, form, precision);
     text.resize(static_cast<size_t>(converted.ptr - text.data()));
+#endif
     return text;
 }
 

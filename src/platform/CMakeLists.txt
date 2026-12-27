@@ -3,24 +3,37 @@
 # the GameSpy SDK's glue (the SDK keeps its own Winsock sockets), D3DX and the screenshot files. It includes nothing of the project but base (tools/layers.ts
 # checks it); what the game does on its events and with its devices is passed in or handed back by app/ (WinMain,
 # the start-up).
-add_library(thug2_platform STATIC
+add_library(thug2_platform STATIC gamespy_nick.cpp sdl_events.cpp sdl_keys.cpp process_flags.cpp
+    debug_log.cpp platform_config.cpp
+    crt.cpp frame_profile.cpp latency_probe.cpp test_workspace.cpp run_log.cpp)
+if(NOT APPLE OR THUG2_VULKAN)
+    target_sources(thug2_platform PRIVATE screenshot_files.cpp)
+endif()
+if(THUG2_GAMESPY_SDK)
+    target_sources(thug2_platform PRIVATE gamespy.cpp)
+    if(APPLE)
+        target_link_libraries(thug2_platform PRIVATE gamespy_sdk)
+    else()
+        target_link_libraries(thug2_platform PUBLIC gamespy_sdk)
+    endif()
+elseif(APPLE)
+    target_sources(thug2_platform PRIVATE gamespy_offline.cpp)
+endif()
+if(APPLE)
+    target_sources(thug2_platform PRIVATE gamma_macos.cpp sdl_window_macos.cpp startup_timeline.cpp apple_loading.cpp)
+    target_link_libraries(thug2_platform PUBLIC thug2_base SDL3::SDL3 PRIVATE "-framework CoreFoundation")
+    if(THUG2_VULKAN)
+        target_link_libraries(thug2_platform PRIVATE stb_image_write)
+    endif()
+    return()
+endif()
+target_sources(thug2_platform PRIVATE
     crash.cpp
-    crt.cpp
-    debug_log.cpp
-    frame_profile.cpp
-    latency_probe.cpp
     mute_audio.cpp
-    test_workspace.cpp
     output_sinks.cpp
-    platform_config.cpp
     platform_system.cpp
-    process_flags.cpp
     registry.cpp
-    run_log.cpp
-    screenshot_files.cpp
     std_streams.cpp
-    sdl_keys.cpp
-    sdl_events.cpp
     sdl_window.cpp
     startup_timeline.cpp
     app_window.cpp

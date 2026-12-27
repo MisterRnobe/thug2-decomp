@@ -19,6 +19,10 @@
 //   deleted. Any other result (waiting, blocked, an interrupt that returned) keeps it for next frame.
 // - kill_all_child_scripts called during the walk only sets a flag; the deletion happens after the walk, still in
 //   this call. The one-per-frame wait's "a script was released this frame" flag is cleared at the start.
+#ifdef __APPLE__
+#include "engine/script/qb.h"
+#include "platform/run_log.h"
+#endif
 #include <cstdint>
 #include <new>
 #include <array>
@@ -131,6 +135,25 @@ void tick_child_scripts()
         cache->let_go_of_old_code(); // NOT ORIGINAL (round T3CEND4 - cache.h)
     }
     ++ts::frame_clock(); // NOT ORIGINAL - the frames, for TypeScript levels recording types (ts_bridge.h)
+#ifdef __APPLE__
+    const auto frame = ts::frame_clock();
+    if (frame == 300 || frame == 900) {
+        get_log("QB scripts at update %u", frame);
+        for (const Script* active = script_list_head(); active; active = active->following()) {
+            if (!active->pc()) {
+                continue;
+            }
+            const auto title = active->script_title();
+            const char* name = kept_qb_name(title);
+            get_log("  #%u %s (%08x), wait %u, flags %02x", active->unique_id(), name ? name : "?", title,
+                    static_cast<unsigned>(active->suspend_reason()), static_cast<unsigned>(active->spawn_flags()));
+            for (const auto& caller : active->call_stack().first(static_cast<size_t>(active->call_depth()))) {
+                const char* caller_name = kept_qb_name(caller.script_id_);
+                get_log("    caller %s (%08x)", caller_name ? caller_name : "?", caller.script_id_);
+            }
+        }
+    }
+#endif
     for (Script* script = script_list_head(); script;) {
         Script* next = script->following();
         while (next && !((next->spawn_flags() & kScriptFlagSpawned) != 0)) {

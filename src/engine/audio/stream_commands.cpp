@@ -16,7 +16,7 @@
 #include "engine/objects/stream_component.h"
 #include "engine/audio/music_player.h"
 #include "engine/audio/music_api.h"
-#include "engine/audio/stream.h"
+#include "engine/audio/stream_playback.h"
 #include "engine/script/param_struct.h"
 #include "engine/sound/sfx.h"
 #include "engine/sys/game_config.h"

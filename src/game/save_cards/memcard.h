@@ -12,6 +12,10 @@
 namespace save_cards {
 
 // The file open modes of SaveCard::unseal, the disk-full error and the card block (16 KiB) the free space is counted in.
+#ifdef __APPLE__
+void set_save_directory(const char* directory);
+struct PendingSave;
+#endif
 constexpr int kOpenReadWriteExisting = 3;
 constexpr int kOpenCreateNew = 4;
 constexpr int kOpenWriteAlways = 6;
@@ -58,6 +62,10 @@ private:
     std::array<uint8_t, kUnknown4aBytes> unknown4a_;
     fs::DiskFile* hdl_;
     SaveCard* save_device_;
+#ifdef __APPLE__
+    friend class SaveCard;
+    PendingSave* pending_save_;
+#endif
 
 public:
 
@@ -73,7 +81,7 @@ public:
     // The bytes written / read, or 0 on failure.
     int emit_out(const void* data, int size);
     int get_take_in(void* buffer, int size);
-    bool shut();
+    bool shut(bool commit = true);
     // 0x005A8E80: the scalar deleting destructor (out of its list - 0x005BC990 -, freed with flag 1).
     FileLoad* teardown(unsigned int flags);
 };

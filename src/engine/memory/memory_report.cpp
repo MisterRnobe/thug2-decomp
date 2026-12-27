@@ -2,9 +2,10 @@
 
 #include "engine/memory/memory_report.h"
 
+#ifdef _WIN32
 #include <windows.h>
-
 #include <psapi.h>
+#endif
 
 #include <algorithm>
 #include <climits>
@@ -25,11 +26,13 @@ namespace memory {
 
 namespace {
 constexpr int kBytesPerKb = 1024;
-constexpr int kMegabyteShift = 20;
 constexpr int kSmallHeapKb = 64;      // heaps that never used more are left out of the report
 constexpr size_t kPartSize = 160;
 
 int kb(int64_t bytes) { return static_cast<int>(bytes / kBytesPerKb); }
+
+#ifdef _WIN32
+constexpr int kMegabyteShift = 20;
 
 // The process's free address space: the total and the largest free block.
 struct FreeSpace {
@@ -58,6 +61,8 @@ FreeSpace address_space()
     }
     return space;
 }
+
+#endif
 
 // Every heap's region, use and peak, one line each (the small ones too) - tools/game/heap_report.ts reads them,
 // and compares two builds' (the 32-bit build's with x64's).
@@ -97,6 +102,7 @@ void log_memory_use(const char* when)
                         kb(heap->max_used_size()));
         line += part.data();
     }
+#ifdef _WIN32
     PROCESS_MEMORY_COUNTERS counters = {};
     counters.cb = sizeof(counters);
     const auto [total, largest] = address_space();
@@ -108,6 +114,7 @@ void log_memory_use(const char* when)
     text::format_to(part, ", address space free %d MB (largest %d MB)", static_cast<int>(total >> kMegabyteShift),
                     static_cast<int>(largest >> kMegabyteShift));
     line += part.data();
+#endif
     get_log("memory %s: %s", when, line.c_str());
     log_heaps(when, manager);
 }

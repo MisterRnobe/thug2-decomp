@@ -1,7 +1,9 @@
+#include "engine/ui/ru_caption.h"
 // The text element and its blur effect: see text_element.h.
 
 #include "engine/ui/text_element.h"
 
+#include "platform/run_log.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -562,7 +564,13 @@ void LabelWidget::change_traits(Struct* params)
     inner_align_v_ = align.y;
     const char* text = nullptr;
     if (params->fetch_text(kText, &text, 0)) {
-        change_caption(text);
+        // GlyphString has a fixed 96-byte buffer. Paragraphs wrap separately.
+        const char* localized = ru_ui::caption(text);
+        if (localized != text && std::strlen(localized) >= render::kTextLength) {
+            get_log("ru-ui: translated label too long, retaining original: %.80s", text);
+            localized = text;
+        }
+        change_caption(localized);
     }
     if (params->has_bare_flag(kBlurEffect)) {
         enable_blur();
@@ -645,6 +653,18 @@ void LabelWidget::tick_frame()
         std::memcpy(&shown, this->shown().rgba.data(), 4);
         void* text_object = object_at(texts_, num_, 0);
         const uint32_t rgba = with_alpha(shown, get_faded(static_cast<int>(shown >> 24), summed().alpha));
+#ifdef __APPLE__
+        static bool logged_transparent_label = false;
+        if (!logged_transparent_label && (rgba >> 24) == 0) {
+            logged_transparent_label = true;
+            get_log("transparent UI label: %.96s", chars_);
+            for (const UiWidget* part = this; part; part = part->container().get_pull()) {
+                get_log("  widget %08x: colour alpha %u, local %.3f, target %.3f, inherited result %.3f",
+                        part->ident(), static_cast<unsigned>(part->shown().rgba[3]), part->shown().alpha,
+                        part->aim_point().alpha, part->summed().alpha);
+            }
+        }
+#endif
         text_override_alpha(text_object, override_alpha_);
         // the point turned about (as set_text_rotation), from the text's size when it is turned
         maths::Size measured{.width = 0.0F, .height = 0.0F};

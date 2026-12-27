@@ -7,8 +7,7 @@
 #include "base/maths/rect.h"
 
 // The Win32 platform layer's system side (0x005F5740-0x005F5AF0): finding the game's CD, the game window (PartyMod's
-// SDL window replaces it: platform/sdl_window.h) and two decoders - the sound files' 4-bit ADPCM and
-// swizzled texture texels.
+// SDL window replaces it: platform/sdl_window.h) and the sound files' 4-bit ADPCM decoder.
 namespace os_layer {
 
 // 0x005F5740 (cdecl): the letter of the CD-ROM drive whose volume is called `volume` (0 if none). The letter,
@@ -24,20 +23,5 @@ HWND create_game_window(const char* class_name, const char* title, maths::PixelP
 
 // (0x005F59D0 / 0x005F5A00, DirectSound made / released: the DirectSound backend's audio::Device open / close,
 // audio_dsound/dsound_device.cpp.)
-
-// 0x005F5A20 (cdecl): `count` 16-bit samples from 4-bit ADPCM (two to a byte, the low nibble first): each nibble
-// moves the step index first, then adds +-(step x magnitude / 4 + step / 8), within 16 bits.
-void decode_adpcm(std::span<int16_t> out, std::span<const uint8_t> in);
-
-// A texture's width, height and bytes per texel.
-struct TexelLayout {
-    int width{};
-    int height{};
-    uint32_t bytes_per_texel_{};
-};
-
-// 0x005F5AF0 (cdecl): width x height texels of `bytes_per_texel` from swizzled order (the bits of x and y
-// interleaved, x's first) into rows. Returns out.
-void unswizzle(std::span<uint8_t> out, std::span<const uint8_t> in, TexelLayout layout);
 
 } // namespace os_layer

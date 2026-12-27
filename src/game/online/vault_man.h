@@ -293,7 +293,7 @@ private:
     std::array<char, kVaultManUrlSize> url_{};                           // +0x020
     std::array<char, kVaultManSourcePathSize> source_path_{};                   // +0x0A0 the upload's
     std::array<char, kVaultManSummaryTextSize> summary_text_{};                 // +0x120 the upload's
-    void* semaphore_;                            // +0x320 (HANDLE) held while a thread sets its request up
+    void* semaphore_{};                            // +0x320 (HANDLE) held while a thread sets its request up
     int req_{};                                  // +0x324 GHTTPRequest
     script::Struct* content_{};                  // +0x328 the upload's item (its `data` structure)
     int points_held_{};                          // +0x32C the upload's details (UploadFile)

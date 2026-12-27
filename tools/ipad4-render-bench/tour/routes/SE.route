@@ -1,0 +1,27 @@
+SE
+Trace_Pit -181 -2157 8580 0
+Trace_TRG_Particle_PitTorchFireA_Start -307 -2496 9300 -10
+Trace_TRG_Multiplayer_Restart_08 -181 -2157 10591 -177
+Trace_Altar -181 -2157 7686 180
+Trace_TRG_Multiplayer_Restart_01 -181 -2157 7070 113
+Trace_TRG_Particle_LavaSmokeA_Start -222 -2743 5957 6
+Trace_TRG_Hell_Restart_02 -275 -2157 5488 -179
+Trace_TRG_CTF_Restart_Green -474 -2157 3635 88
+Trace_TRG_CTF_Restart_Yellow -352 -1922 1326 175
+Trace_TRG_Multiplayer_Restart_04 -1479 -1275 1190 -142
+Trace_TRG_EngineSmoke_01_Start -1879 -1531 636 -144
+Trace_TRG_CTF_Restart_Blue -350 -811 283 152
+Trace_TRG_Multiplayer_Restart_03 1022 -736 -358 23
+Trace_TRG_SpacePort_Restart_LevelEvent_Spaceship 1048 -1275 -358 21
+Trace_TRG_EngineSmoke_03_Start 1250 -1531 206 20
+Trace_TRG_EngineSmoke_05_Start 1256 -1531 -991 162
+Trace_TRG_SpacePort_Restart_01 -350 -1640 -1677 -177
+Trace_TRG_TempleRestart02 -613 -678 -5991 180
+Trace_TRG_TempleRestart03 -613 -509 -7581 130
+Trace_TRG_Multiplayer_Restart_07 160 -509 -7429 178
+Trace_TRG_0530_429_Start 492 -258 -8776 15
+Trace_TRG_0530_411_Start 307 255 -9455 90
+Trace_TRG_TempleRestart_PreBoulder -613 -557 -9447 169
+Trace_TRG_CTF_Restart_Red -613 -452 -10148 129
+Trace_TRG_0530_375_Start -1731 -255 -9113 -168
+Trace_TRG_0530_363_Start -1568 -255 -8333 -128

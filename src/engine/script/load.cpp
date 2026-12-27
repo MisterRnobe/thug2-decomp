@@ -14,6 +14,7 @@
 
 #include "base/core/checksums.h"
 #include "base/core/dbg.h"
+#include "base/core/str.h"
 #include "engine/memory/manager.h"
 #include "engine/memory/mem.h"
 #include "engine/file/packs.h"
@@ -202,7 +203,7 @@ SymbolTableEntry* define_script_symbol(std::span<const uint8_t> code, checksums:
 }
 
 // 0x00472420
-void read_qb_file(const char* filename, std::span<const uint8_t> file, int /*unused*/, bool use_qb_names,
+bool read_qb_file(const char* filename, std::span<const uint8_t> file, int /*unused*/, bool use_qb_names,
                   bool temporary)
 {
     // (the third argument: line numbers are skipped either way)
@@ -212,21 +213,29 @@ void read_qb_file(const char* filename, std::span<const uint8_t> file, int /*unu
     }
 
     // First the checksums' names.
-    for (Tokens cursor(file); *cursor != 0U;) {
-        if (as_token(*cursor) == QbToken::kChecksumName) {
+    Tokens names(file);
+    for (; names.remaining() != 0 && *names != 0U;) {
+        const Tokens next = step_over_token(names);
+        if (next <= names || static_cast<size_t>(next.position()) > file.size()) {
+            debug::printf("%s: invalid QB token at offset %zd\n", filename, names.position());
+            return false;
+        }
+        if (as_token(*names) == QbToken::kChecksumName) {
             uint32_t checksum = 0;
             const char* name = nullptr;
-            const Tokens next = read_name_token(cursor, &checksum, &name);
+            read_name_token(names, &checksum, &name);
             if (use_qb_names) {
                 add_script_checksum_name(checksum, name);
             } else {
                 register_name_hash(checksum, name);
             }
             note_qb_name(checksum, name); // (ours: kept for the level editor when it's on)
-            cursor = next;
-        } else {
-            cursor = step_over_token(cursor);
         }
+        names = next;
+    }
+    if (names.remaining() == 0) {
+        debug::printf("%s: missing QB end-of-file token\n", filename);
+        return false;
     }
     register_name_hash(checksums::hash_from_text(filename), filename);
     loading_file() = checksums::hash_from_text(filename);
@@ -236,6 +245,7 @@ void read_qb_file(const char* filename, std::span<const uint8_t> file, int /*unu
     Tokens cursor(file);
     for (;;) {
         cursor = skip_newline_tokens(cursor);
+        const Tokens start_of_definition = cursor;
         switch (as_token(*cursor)) {
         case QbToken::kEndOfFile:
             memory::leave_heap_scope();
@@ -243,7 +253,7 @@ void read_qb_file(const char* filename, std::span<const uint8_t> file, int /*unu
             if (qb_loaded_hook()) { // NOT ORIGINAL - the file's TypeScript module, if any (ts_bridge.h)
                 qb_loaded_hook()(filename, file, temporary);
             }
-            return;
+            return true;
         case QbToken::kName: { // name = value
             const uint32_t name = fetch_word32(cursor + 1);
             cursor = skip_newline_tokens(cursor + kTokenWithWordBytes);
@@ -318,8 +328,13 @@ void read_qb_file(const char* filename, std::span<const uint8_t> file, int /*unu
             break;
         }
         default:
-            // (other tokens don't move on: the original loops here)
             break;
+        }
+        if (cursor <= start_of_definition) {
+            debug::printf("%s: invalid QB definition at offset %zd\n", filename, cursor.position());
+            memory::leave_heap_scope();
+            loading_file() = 0;
+            return false;
         }
     }
 }
@@ -412,7 +427,7 @@ void load_qb_file_named(const char* filename, int unused, int temporary, bool us
     const memory::Hub* manager = memory::Hub::get_pull();
     // (the name's last 4 characters: '.' and the platform's extension - the original read before a shorter name)
     if (name.size() >= 4 && name.substr(name.size() - 4, 1) == "." &&
-        _stricmp(std::string(name.substr(name.size() - 3)).c_str(), extension) == 0) {
+        text::compare_caseless(std::string(name.substr(name.size() - 3)).c_str(), extension) == 0) {
         // Pre-compiled: kept loaded.
         memory::enter_heap_scope(manager->script_heap());
         auto* data = static_cast<uint8_t*>(packs::read_in(filename, false, nullptr, nullptr, nullptr));

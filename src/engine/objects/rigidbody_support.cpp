@@ -339,8 +339,9 @@ int mute_until(int delay)
 // the look at once - the pushers after it aren't felt.
 void BodyDynamicsModule::feel_pushers()
 {
+    const auto& pushers = objects_shared().rigid_body_pushers();
     for (int i = kLastContact; i >= 0; --i) {
-        const GameEntity* pusher = core::at(objects_shared().rigid_body_pushers(), i).get_pull();
+        const GameEntity* pusher = core::at(pushers, i).get_pull();
         if (!pusher) {
             continue;
         }

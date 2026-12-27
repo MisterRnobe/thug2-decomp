@@ -23,6 +23,9 @@
 #include "render_pc/geom.h"
 #include "engine/gfx/surface_material.h"
 #include "render_pc/sub_mesh.h"
+#ifdef IPAD_COMPACT_SKIN
+#include "render_mobile/compact_skin.h"
+#endif
 #include "engine/gfx/occlusion.h"
 #include "render_pc/pc_fog.h"
 #include "engine/gfx/render_camera.h"
@@ -34,6 +37,9 @@
 #include "engine/gfx/renderer.h"
 #include "engine/gfx/view_setup.h"
 #include "render_pc/mesh_pass.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/world.h"
+#endif
 #include "render_pc/outline_draw.h"
 #include "engine/gfx/engine_parts.h"
 #include "base/maths/vec4.h"
@@ -149,15 +155,23 @@ void add_bone(std::span<float, kBlendedFloats> blended, const SkinVertex& v, Bon
     }
 }
 
+SkinVertex skin_vertex(const MeshRef* mesh, unsigned i)
+{
+#ifdef IPAD_COMPACT_SKIN
+    return mobile::compact_skin::restore<SkinVertex>(mesh->per_vertex_data(), mesh->vertex_count(), mesh->unknowna4(), i);
+#else
+    return gpu::VertexView(mesh->per_vertex_data(), sizeof(SkinVertex), mesh->vertex_count()).value<SkinVertex>(i, 0);
+#endif
+}
+
 // The vertices skinned with up to `bones` bones each: the first bone's transform, then - unless its weight is
 // exactly 1 - scaled by it and the others' added (the third's only when its weight isn't 0). `palette`: the bone
 // matrices (the draw's: the instance's bones - 0x007825B0).
 void get_skin(const MeshRef* mesh, uint8_t* out, int bones, std::span<const maths::Mat4> palette)
 {
-    const gpu::VertexView vertices(mesh->per_vertex_data(), sizeof(SkinVertex), mesh->vertex_count()); // (the CPU copy: SkinVertex records)
     const gpu::VertexWriter written(out, mesh->stride(), mesh->vertex_count());
     for (uint32_t i = 0; i < mesh->vertex_count(); ++i) {
-        const auto vertex = vertices.value<SkinVertex>(i, 0);
+        const auto vertex = skin_vertex(mesh, i);
         const SkinVertex* v = &vertex;
         std::array<float, kBlendedFloats> blended{};
         transform_coord(blended.data(), v->position.data(), core::at(palette, core::at(v->bones, 0)));
@@ -229,9 +243,8 @@ SkinnedStore& skinned_store_for(int frame)
 // Whether every vertex's bones (as many as `bones`) are within the palette.
 bool bones_within(const MeshRef* mesh, int bones, std::size_t palette)
 {
-    const gpu::VertexView vertices(mesh->per_vertex_data(), sizeof(SkinVertex), mesh->vertex_count());
     for (uint32_t i = 0; i < mesh->vertex_count(); ++i) {
-        const auto vertex = vertices.value<SkinVertex>(i, 0);
+        const auto vertex = skin_vertex(mesh, i);
         for (std::size_t k = 0; k < static_cast<std::size_t>(bones); ++k) {
             if (core::at(vertex.bones, k) >= palette) {
                 return false;
@@ -406,6 +419,24 @@ void MeshRef::render()
     if (core::at(index_counts_, 0) == 0U) {
         return;
     }
+#ifdef THUG2_IOS_LEGACY
+    auto& counters = mobile::stats;
+    ++counters.objects;
+    mobile::trace_fallback(*this);
+    if (mobile::native_only()) {
+        ++counters.blocked;
+        return;
+    }
+    if (per_vertex_data_) {
+        ++counters.skins;
+        counters.skinVertices += vertex_count_;
+    } else if (mesh_pass().current_instance() || unknown98 != -1) ++counters.rigid;
+    else if (!material_) ++counters.other;
+    else if (material_->pass_count() > 1) ++counters.multi;
+    else if (material_->depth_bias()) ++counters.bias;
+    else if (material_->pass_flags()[0] & (1 | 2 | 8 | 0x100 | 0x400 | 0x800)) ++counters.animated;
+    else ++counters.other;
+#endif
     GpuMatrix world;
     if (unknown98 != -1) { // (one bone: its matrix before the world's)
         gpu().get_transform(GpuTransform::kWorld, world.data());

@@ -3,8 +3,9 @@
 #include "engine/gfx/engine.h"
 #include "render_pc/pc_gamma.h"
 #include "render_pc/pc_engine.h"
-
-#include <windows.h>
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/world.h"
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -207,6 +208,9 @@ gsl::owner<PcScene*> make_empty_scene(const char* /*name*/, TextureSet* /*textur
 // 0x004B2990
 bool unload_scene(WorldScene* world_scene)
 {
+#ifdef THUG2_IOS_LEGACY
+    mobile::reset();
+#endif
     auto* scene = core::down_cast<PcScene>(world_scene);
     scene->unload_sectors();
     discard_scene(scene->meshes());

@@ -31,6 +31,7 @@
 #include "engine/sys/stopwatch.h"
 #include "game/commands/game_cfuncs.h"
 #include "platform/code_address.h"
+#include "platform/run_log.h"
 #include "engine/assets/resource_registry.h"
 #include "base/core/stubs.h"
 #include "engine/memory/fwd.h"
@@ -303,10 +304,11 @@ void RoomManager::get_nick_error_callback(void* peer, int type, const char* nick
 }
 
 // 0x0053FFC0
-void RoomManager::get_connect_callback(void* peer, int success, int /*unused*/, void* param)
+void RoomManager::get_connect_callback(void* peer, int success, int reason, void* param)
 {
     auto* lobby = static_cast<RoomManager*>(param);
     lobby->connecting_ = false;
+    get_log("GameSpy: lobby connection success=%d reason=%d", success, reason);
     if (success == 0) {
         debug::printf("******* Connect Callback FAILED!\n");
         get_run(kConnectionFailureDialog);

@@ -403,7 +403,15 @@ void force_net_dormancy(bool on) { net_dormancy_flag() = on; }
 
 bool net_dormancy_forced() { return net_dormancy_flag(); }
 
-bool dormancy_by_distance() { return net::in_net_game() || net_dormancy_flag(); }
+bool dormancy_by_distance()
+{
+#ifdef IPAD_DISTANCE_DORMANCY
+    // The original uses the local camera for both suspension and animation LOD.
+    if (modules::viewport_count() == 1)
+        return true;
+#endif
+    return net::in_net_game() || net_dormancy_flag();
+}
 
 std::array<int, 3> suspend_counters() { return {frame_count(), interleave2_count(), interleave4_count()}; }
 
@@ -461,7 +469,7 @@ void suspend_task(tasks::Task<SuspendTaskHolder>* /*task*/)
         if (viewer && !component->never_suspend()) {
             if (component->frames_before_lod() != 0) {
                 --component->frames_before_lod();
-            } else if (by_distance) { // (not original: only in a net game - dormancy_by_distance)
+            } else if (by_distance) {
                 const maths::Vec4& pos = component->entity()->at_point();
                 const maths::Vec4& at = *viewer;
                 if (as_source) {

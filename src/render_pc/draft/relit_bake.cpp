@@ -1,6 +1,7 @@
 // NOT ORIGINAL - the relit bake: see relit_bake.h.
 #include "render_pc/draft/relit_bake.h"
 #include "render_pc/draft/relit_draft_world.h"
+#include "base/core/str.h"
 
 #include <algorithm>
 #include <array>
@@ -97,8 +98,7 @@ uint32_t triangle_lamp(std::size_t ti)
 std::string requested_load_name()
 {
     std::string name = level_name();
-    constexpr std::size_t kPrefix = 5; // "load_"
-    if (name.size() < kPrefix || _strnicmp(name.c_str(), "load_", kPrefix) != 0) {
+    if (!text::starts_with_caseless(name, "load_")) {
         name = "Load_" + name;
     }
     return name;

@@ -287,8 +287,9 @@ const char* get_type_file_name(uint32_t type, const char* name)
     default:
         break;
     }
-    if (extension) { // (no limit in the original: a longer name ran on into other globals)
-        text::format_to(save_file_name(), "Save/%s.%s", name, extension);
+    if (!extension || !name || !*name ||
+        text::format_to(save_file_name(), "Save/%s.%s", name, extension) >= save_file_name().size()) {
+        return "";
     }
     return buffer;
 }

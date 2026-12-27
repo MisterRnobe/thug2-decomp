@@ -49,7 +49,19 @@ constexpr const char* kSeriesSidecar = "series.txt";
 // little-endian: X8R8G8B8 / A8R8G8B8 B, G, R, X/A; R5G6B5 / X1R5G5B5 16-bit words.
 enum class PixelFormat : uint8_t { kUnknown, kX8r8g8b8, kA8r8g8b8, kR5g6b5, kX1r5g5b5 };
 // Bytes per pixel (0 for Unknown).
-int get_bytes_per_pixel(PixelFormat format);
+constexpr int get_bytes_per_pixel(PixelFormat format)
+{
+    switch (format) {
+    case PixelFormat::kX8r8g8b8:
+    case PixelFormat::kA8r8g8b8:
+        return 4;
+    case PixelFormat::kR5g6b5:
+    case PixelFormat::kX1r5g5b5:
+        return 2;
+    default:
+        return 0;
+    }
+}
 const char* format_name(PixelFormat format);
 
 // A captured frame: rows of `pitch` bytes (at least width * get_bytes_per_pixel), top row first.

@@ -1,3 +1,6 @@
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The animation blender component and the pieces of its channels' links kept with it.
 
 #include "engine/objects/anim_blender.h"
@@ -164,6 +167,9 @@ AnimBlenderComponent::~AnimBlenderComponent()
 // original, may not be clear - only its low byte is meant)
 void AnimBlenderComponent::tick_frame()
 {
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::animation);
+#endif
     uint32_t highest_set = 0;
     int count = 0;
     bool changed = false;

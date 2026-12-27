@@ -42,6 +42,10 @@ public:
 
     // The decoder for `stream` (a Bink audio track); false if there is none.
     bool open(const AVStream* stream);
+    void load_voice(uint32_t key);
+    [[nodiscard]] bool has_voice() const { return !voice_.empty(); }
+    [[nodiscard]] double voice_seconds() const { return has_voice() ? double(voice_.size()) / rate_ : 0.0; }
+    void queue_voice();
     // A packet of the track decoded, its samples queued (those before the time restart set dropped).
     void decode(const AVPacket* packet);
     // The queued samples dropped, the decoder emptied and the buffer stopped and silent: the track starts again at
@@ -81,6 +85,7 @@ private:
     std::mutex mutex_;
     AVCodecContext* decoder_ = nullptr;
     AVFrame* frame_ = nullptr;
+    std::vector<int16_t> voice_;
     uint32_t rate_ = 0;
     uint32_t channels_ = 0;
     uint32_t block_ = 0; // bytes a sample frame
@@ -90,7 +95,6 @@ private:
     std::vector<int16_t> queued_; // decoded, not yet written from queued_from_ on (interleaved)
     size_t queued_from_ = 0;
     std::vector<uint8_t> silence_; // (zeros, as many as written at once)
-    std::vector<uint8_t> staging_; // (the samples written, as bytes)
     audio::SoundBuffer* buffer_ = nullptr;
     uint32_t buffer_bytes_ = 0;
     bool playing_ = false;

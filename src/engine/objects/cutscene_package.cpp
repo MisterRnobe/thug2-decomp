@@ -214,6 +214,10 @@ bool CinematicEntry::read_in(script::Struct* params)
             get_run(kPreCutscene, args_);
             content_ =
                 static_cast<CinematicTable*>(assets->load_asset(file_name.data(), assets::ResourceKind::kNone, {.checksum = 0, .group = 0}, false, false, false, &skater_, nullptr));
+            if (!content_) {
+                stop();
+                return false;
+            }
             float start = 0.0F;
             if (params->fetch_float(kStartTime, &start, 0)) {
                 CinematicTable* data = content_;
@@ -322,7 +326,7 @@ CinematicTable::~CinematicTable()
 }
 
 // 0x00466DD0
-void CinematicTable::load_from_bundle()
+bool CinematicTable::load_from_bundle()
 {
     const file::AssetBundle* bundle = bundle_ptr_.get();
     const int count = bundle->num();
@@ -353,6 +357,7 @@ void CinematicTable::load_from_bundle()
             }
             if (!camera_anim_) {
                 camera_anim_ = static_cast<gfx::JointClipFrames*>(camera_source_->play_clip(name));
+                if (!camera_anim_) return false;
                 static_cast<void>(camera_anim_->arm_events());
             }
             if (!object_anims_) {
@@ -370,6 +375,7 @@ void CinematicTable::load_from_bundle()
             }
             if (!anim_list_) {
                 anim_list_ = static_cast<gfx::JointClipFrames*>(object_source_->play_clip(name));
+                if (!anim_list_) return false;
                 static_cast<void>(anim_list_->arm_events());
             }
             break;
@@ -402,9 +408,13 @@ void CinematicTable::load_from_bundle()
         }
         bundle_ptr_->free_asset(entry->name, entry->type);
     }
+    if (flag_34b_0_ && !camera_anim_) return false;
     if (!call_args_->fetch_float(kEndTime, &end_time_, 0)) {
-        end_time_ = ((flag_34b_0_ != 0U) ? camera_anim_ : anim_list_)->duration();
+        const auto* timing = flag_34b_0_ ? camera_anim_ : anim_list_;
+        if (!timing) return false;
+        end_time_ = timing->duration();
     }
+    return true;
 }
 
 // A model in the bundle (with its textures, a skinned model's colours): loaded unless it's a skin variant that

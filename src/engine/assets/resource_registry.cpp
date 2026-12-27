@@ -11,6 +11,7 @@
 
 #include "engine/assets/resource_entry.h"
 #include "base/core/checksums.h"
+#include "base/core/str.h"
 #include "engine/memory/manager.h"
 #include "engine/memory/mem.h"
 #include "engine/memory/task_list.h"
@@ -589,7 +590,7 @@ ResourceKind ResourceRegistry::get_type_from_extension(const char* name)
         if (!entry.extension) {
             break;
         }
-        if (_stricmp(entry.extension, std::next(name, static_cast<std::ptrdiff_t>(dot + 1))) == 0) {
+        if (text::compare_caseless(entry.extension, std::next(name, static_cast<std::ptrdiff_t>(dot + 1))) == 0) {
             return entry.type;
         }
     }

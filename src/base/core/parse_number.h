@@ -1,6 +1,10 @@
 #pragma once
 
 #include <charconv>
+#ifdef THUG2_IOS_LEGACY
+#include <xlocale.h>
+#include <string>
+#endif
 #include <climits>
 #include <cstring>
 #include <limits>
@@ -76,6 +80,10 @@ inline int to_int(const char* text) noexcept
 // inf / infinity / nan; +-HUGE_VAL past the double's range, 0 below it.
 inline double to_double(const char* text) noexcept
 {
+#ifdef THUG2_IOS_LEGACY
+    static locale_t numeric_locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    return strtod_l(text, nullptr, numeric_locale);
+#else
     using number_detail::char_at;
     bool negative = false;
     const std::string_view first = number_detail::skip_lead(text, negative);
@@ -121,6 +129,7 @@ inline double to_double(const char* text) noexcept
         value = large ? std::numeric_limits<double>::infinity() : 0.0;
     }
     return negative ? -value : value;
+#endif
 }
 
 } // namespace text

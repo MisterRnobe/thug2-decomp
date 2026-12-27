@@ -21,6 +21,10 @@
 #include "engine/gfx/gpu.h"
 #include "engine/gfx/engine_parts.h"
 
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/gles/hud.h"
+#endif
+
 namespace render {
 
 using maths::X87;
@@ -288,6 +292,13 @@ void QuadSprite::draw()
         core::at(vertices, i).v = core::at(v, i);
     }
 
+#ifdef THUG2_IOS_LEGACY
+    if (!engine_parts().suppress_draw() &&
+        gles::draw_hud(texture ? texture->texture : nullptr, vertices.data(), 4, quad_indices().data(), false)) {
+        renderer().count_draw(2);
+        return;
+    }
+#endif
     set_vertex_format(kScreenVertexFormat);         // position (pre-transformed), colour, one texture coordinate
     set_texture_stage_state(0, GpuStageState::kColourOp, kTextureOpModulate2x); // colour: texture x diffuse, doubled
     set_texture_stage_state(0, GpuStageState::kAlphaOp, kTextureOpModulate2x); // alpha: the same

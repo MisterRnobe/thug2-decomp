@@ -6,7 +6,6 @@
 
 #include "base/core/str.h"
 
-#include <windows.h>
 
 #include <algorithm>
 #include <cstddef>

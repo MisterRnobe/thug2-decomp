@@ -18,6 +18,9 @@ private:
     void* shader_;
 
 public:
+#ifdef THUG2_IOS_LEGACY
+    uint32_t particleTexture{};
+#endif
 
     // 0x004D9B80: one pass with the texture `texture_checksum` (from the texture dictionary 0x00700F20, if there),
     // blend mode `blend_checksum` (blend_mode_from_name) with `fixedAlpha`, a random sort key; its shader.

@@ -1,3 +1,76 @@
+add_library(thug2_app OBJECT
+    component_types.cpp
+    startup.cpp
+    startup_init.cpp
+    command_table.cpp
+)
+
+if(APPLE)
+    target_link_libraries(thug2_app PRIVATE thug2_engine SDL3::SDL3)
+    enable_language(OBJCXX)
+    add_executable(thug2_launcher MACOSX_BUNDLE macos_launcher.mm)
+    set_target_properties(thug2_launcher PROPERTIES OUTPUT_NAME "THUG2 Launcher" OBJCXX_STANDARD 20)
+    target_link_libraries(thug2_launcher PRIVATE thug2_engine "-framework AppKit")
+    target_compile_options(thug2_launcher PRIVATE -fobjc-arc)
+    target_compile_definitions(thug2_launcher PRIVATE THUG2_PROJECT_DIR="${PROJECT_SOURCE_DIR}")
+    if(THUG2_VULKAN)
+        target_compile_definitions(thug2_launcher PRIVATE THUG2_VULKAN)
+    endif()
+    set(game_sprite "${PROJECT_SOURCE_DIR}/out/macos-game-data/Data/images/MainmenuSprites/THUG_2.img.xbx")
+    if(EXISTS "${game_sprite}")
+        add_executable(thug2_icon macos_dock.mm)
+        set_target_properties(thug2_icon PROPERTIES OBJCXX_STANDARD 20)
+        target_compile_options(thug2_icon PRIVATE -fobjc-arc)
+        target_link_libraries(thug2_icon PRIVATE thug2_formats "-framework AppKit" "-framework CoreGraphics")
+        set(game_icon "${CMAKE_CURRENT_BINARY_DIR}/THUG2.icns")
+        add_custom_command(OUTPUT "${game_icon}"
+            COMMAND thug2_icon "${game_sprite}" "${CMAKE_CURRENT_BINARY_DIR}/THUG2.iconset"
+            COMMAND iconutil -c icns "${CMAKE_CURRENT_BINARY_DIR}/THUG2.iconset" -o "${game_icon}"
+            DEPENDS thug2_icon "${game_sprite}" VERBATIM)
+        set_source_files_properties("${game_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    endif()
+    set(menu_source "${PROJECT_SOURCE_DIR}/out/macos-game-data/Data/fonts/small.fnt.xbx")
+    if(EXISTS "${menu_source}")
+        set(menu_baker "${PROJECT_SOURCE_DIR}/tools/bake-menu-font.swift")
+        set(menu_ttf "${PROJECT_SOURCE_DIR}/localization/fonts/anton/Anton-Regular.ttf"
+            CACHE FILEPATH "Menu typeface with Latin and Russian glyphs")
+        set(menu_font "${CMAKE_CURRENT_BINARY_DIR}/ru-small.fnt")
+        set(menu_license "${PROJECT_SOURCE_DIR}/localization/fonts/anton/OFL.txt")
+        add_custom_command(OUTPUT "${menu_font}"
+            COMMAND xcrun --sdk macosx swift "${menu_baker}" "${menu_source}" "${menu_ttf}" "${menu_font}"
+            DEPENDS "${menu_baker}" "${menu_source}" "${menu_ttf}" VERBATIM)
+        set_source_files_properties("${menu_font}" "${menu_license}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    endif()
+    add_executable(thug2_macos_game MACOSX_BUNDLE macos_game_main.cpp ${game_icon} ${menu_font} ${menu_license})
+    set(game_name "Tony Hawk’s Underground 2")
+    set_target_properties(thug2_macos_game PROPERTIES OUTPUT_NAME "${game_name}"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/macos_game.plist")
+    target_compile_definitions(thug2_macos_game PRIVATE THUG2_PROJECT_DIR="${PROJECT_SOURCE_DIR}")
+    # Launch by the actual bundle path. A symlink leaves the Dock label set to argv[0].
+    set(game_entry "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/thug2-decomp")
+    configure_file(macos_start.sh.in "${game_entry}.new" @ONLY
+        FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    file(RENAME "${game_entry}.new" "${game_entry}")
+    add_custom_target(thug2-decomp DEPENDS thug2_macos_game)
+    add_dependencies(thug2_macos_game thug2_launcher)
+    if(THUG2_GAMESPY_SDK)
+        target_compile_definitions(thug2_macos_game PRIVATE THUG2_MACOS_GAMESPY)
+    endif()
+    target_link_options(thug2_macos_game PRIVATE "LINKER:-dead_strip")
+    target_link_libraries(thug2_macos_game PRIVATE thug2_app thug2_gpu_metal thug2_media_ffmpeg thug2_os_macos thug2_script_qb thug2_game thug2_render_pc SDL3::SDL3)
+    if(THUG2_VULKAN)
+        find_file(THUG2_MOLTENVK_LIBRARY NAMES libMoltenVK.dylib
+            HINTS "$ENV{VULKAN_SDK}/lib" "$ENV{ANDROID_HOME}/emulator/lib64/vulkan"
+            PATH_SUFFIXES lib)
+        if(THUG2_MOLTENVK_LIBRARY)
+            configure_file("${THUG2_MOLTENVK_LIBRARY}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/libMoltenVK.dylib" COPYONLY)
+        endif()
+        target_link_libraries(thug2_macos_game PRIVATE thug2_gpu_vulkan)
+        target_compile_definitions(thug2_macos_game PRIVATE THUG2_VULKAN)
+    endif()
+    return()
+endif()
+
 # The app (src/app): the composition root, which may include every layer but the level editor's:
 # - thug2-decomp.exe (target thug2), the game built from this source, with the new front end and the dev tools. It
 #   runs from the game folder of the player's own THUG2 install (its Data folder): README.md "Building and running".
@@ -6,14 +79,10 @@
 #   base/core/api.h, and Dear ImGui's) - ENABLE_EXPORTS: thug2-decomp.lib, the import library the plugin links.
 # WinMain, the start-up, the main loop, the command and component tables are the object library thug2_app; the exe
 # adds its extensions (app/extensions.h: extensions.cpp, the editor's slot without the plugin: no_editor.cpp).
-add_library(thug2_app OBJECT
+target_sources(thug2_app PRIVATE
     main.cpp
-    component_types.cpp
     pc_setup.cpp
-    startup.cpp
     winmain.cpp
-    startup_init.cpp
-    command_table.cpp
     look_compare.cpp
     renderer_choice.cpp
     settings_report.cpp

@@ -1,6 +1,7 @@
 // The network manager's session handlers (online::Hub): the server's answer to a LAN search, the host's options,
 // the game's state for a joining player, the level change and the start of a game. See gamenet_handlers.h.
 
+#include "base/core/str.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -402,7 +403,7 @@ int handle_host_options(net::InboundMsgCtx* context)
         if (!player) {
             return kDone;
         }
-        if (_stricmp(request.name.data(), player_name(player)) != 0) {
+        if (text::compare_caseless(request.name.data(), player_name(player)) != 0) {
             return kDone;
         }
         // NOT ORIGINAL (round FIX-LINK; the red team's RT-C-05 / -17): a first-come-first-served host kicks or bans

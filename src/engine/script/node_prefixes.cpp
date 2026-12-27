@@ -1,6 +1,11 @@
 // The nodes by name prefix (node_prefixes.h).
 
 #include "engine/script/node_prefixes.h"
+#ifndef _WIN32
+#include <strings.h>
+#define _stricmp strcasecmp
+#define _strnicmp strncasecmp
+#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -27,6 +32,7 @@
 #include "base/core/span_copy.h"
 #include "base/core/cursor.h"
 #include "base/core/no_destroy.h"
+#include "base/core/str.h"
 
 namespace level_nodes {
 
@@ -255,7 +261,7 @@ void PrefixTables::add_node_array(uint32_t name, uint32_t first)
             }
             if (character == '_') {
                 at = '\0';
-                if (_stricmp(buffer.data(), "TRG") != 0) {
+                if (text::compare_caseless(buffer.data(), "TRG") != 0) {
                     table->append_one(checksums::Name{checksums::hash_from_text(buffer.data())}, static_cast<uint16_t>(i));
                 }
                 script::register_name_hash(checksums::hash_from_text(buffer.data()), buffer.data());

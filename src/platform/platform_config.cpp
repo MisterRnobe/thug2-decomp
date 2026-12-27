@@ -3,7 +3,16 @@
 
 #include "platform/platform_config.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <SDL3/SDL.h>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include "base/util/ini_lines.h"
+#endif
+#include "platform/sdl_time.h"
 #include "base/core/checked_index.h"
 #include <atomic>
 #include <condition_variable>
@@ -52,11 +61,11 @@ std::atomic<uint64_t>& writes_counted()
 
 // NOT ORIGINAL grouping - the settings reads' answers (platform_config.h; were calls to the profile API). Made on first
 // use, never destroyed (read_cache()).
-constexpr DWORD kStaleMs = 500; // (an answer this old is read again, by the cache's thread)
+constexpr uint32_t kStaleMs = 500; // (an answer this old is read again, by the cache's thread)
 struct Answer {
     std::string text;
     int result = 0;
-    DWORD stamped = 0;
+    uint32_t stamped = 0;
     bool refreshing = false;
 };
 struct ReadJob {
@@ -86,7 +95,8 @@ ReadCache& read_cache()
 Answer read_now(const ReadJob& job)
 {
     Answer answer;
-    answer.stamped = GetTickCount();
+    answer.stamped = platform::ticks_ms();
+#ifdef _WIN32
     if (job.text) {
         // (UTF-8 through the wide calls - round EDUI: platform/utf8_text.h; the answer's length in bytes)
         answer.text = platform::ini_text(job.path.c_str(), job.section.c_str(), job.name.c_str(), job.fallback.c_str(),
@@ -95,6 +105,18 @@ Answer read_now(const ReadJob& job)
     } else {
         answer.result = platform::ini_int(job.path.c_str(), job.section.c_str(), job.name.c_str(), job.fallback_int);
     }
+#else
+    std::ifstream file(job.path);
+    std::string value;
+    const bool found = file && ini::find_value(std::string(std::istreambuf_iterator<char>(file), {}),
+                                               job.section, job.name, &value);
+    if (job.text) {
+        answer.text = (found ? value : job.fallback).substr(0, job.size ? job.size - 1 : 0);
+        answer.result = static_cast<int>(answer.text.size());
+    } else {
+        answer.result = found ? static_cast<int>(std::strtol(value.c_str(), nullptr, 0)) : job.fallback_int;
+    }
+#endif
     return answer;
 }
 
@@ -122,7 +144,7 @@ Answer read_cached(const ReadJob& job)
         const std::scoped_lock lock(cache.mutex_);
         if (const auto found = cache.answers_.find(job.key); found != cache.answers_.end()) {
             Answer& answer = found->second;
-            if (!answer.refreshing && GetTickCount() - answer.stamped >= kStaleMs) {
+            if (!answer.refreshing && platform::ticks_ms() - answer.stamped >= kStaleMs) {
                 answer.refreshing = true;
                 if (!cache.started_) {
                     cache.started_ = true;
@@ -174,7 +196,11 @@ int LiveInt::get()
 {
     const uint64_t writes = settings_writes();
     if (seen_.load(std::memory_order_acquire) != writes) {
+#ifdef _WIN32
         value_.store(config_int(section_, key_, fallback_), std::memory_order_relaxed);
+#else
+        value_.store(get_int(section_, key_, fallback_), std::memory_order_relaxed);
+#endif
         seen_.store(writes, std::memory_order_release);
     }
     return value_.load(std::memory_order_relaxed);
@@ -213,12 +239,18 @@ int cached_profile_text(const char* path, const char* section, const char* key, 
 
 void prepare_all()
 {
-    text::format_to(platform_config_state().executable_directory_, "%s", platform::module_file(nullptr).c_str());
+#ifdef _WIN32
+    GetModuleFileNameA(nullptr, platform_config_state().executable_directory_.data(), kPathLength);
     // up to the last backslash
     if (const size_t slash = std::string_view(platform_config_state().executable_directory_.data()).rfind('\\');
         slash != std::string_view::npos) {
         core::at(platform_config_state().executable_directory_, slash + 1) = '\0';
     }
+#else
+    if (const char* path = SDL_GetBasePath()) {
+        text::format_to(platform_config_state().executable_directory_, "%s", path);
+    }
+#endif
     text::format_to(platform_config_state().file_, "%s%s", platform_config_state().executable_directory_.data(), kFileName);
 }
 
@@ -242,8 +274,13 @@ int fetch_text(const char* section, const char* key, const char* fallback, char*
 std::string file_text()
 {
     std::string text;
+#ifdef _WIN32
     std::FILE* file = nullptr;
-    if ((file = platform::open_file(platform_config_state().file_.data(), "rb")) == nullptr) {
+    fopen_s(&file, platform_config_state().file_.data(), "rb");
+#else
+    std::FILE* file = std::fopen(platform_config_state().file_.data(), "rb");
+#endif
+    if (!file) {
         return text;
     }
     constexpr size_t kChunk = 4096;

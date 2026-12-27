@@ -1,3 +1,4 @@
+#include "engine/ui/ru_caption.h"
 // The text block element: see text_block.h.
 
 #include "engine/ui/text_block.h"
@@ -482,11 +483,12 @@ void ParagraphWidget::change_traits(Struct* params)
     std::array<const char*, kMaxTexts> texts{};
     script::Array* array = nullptr;
     if (params->fetch_text(kText, &core::at(texts, 0), 0)) {
+        texts[0] = ru_ui::caption(texts[0]);
         change_caption(std::span<const char* const>(texts).first(1));
     } else if (params->fetch_list(kText, &array, 0)) {
         const int count = static_cast<int>(array->extent());
         for (int i = 0; i < count && i < kMaxTexts; ++i) {
-            core::at(texts, i) = array->fetch_text(static_cast<uint32_t>(i));
+            core::at(texts, i) = ru_ui::caption(array->fetch_text(static_cast<uint32_t>(i)));
         }
         change_caption(std::span<const char* const>(texts).first(static_cast<std::size_t>(count < kMaxTexts ? count : kMaxTexts)));
     }

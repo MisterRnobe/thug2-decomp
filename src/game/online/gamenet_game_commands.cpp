@@ -1,6 +1,7 @@
 // The network manager's script commands, second part (0x00538050-0x00539570): capture the flag's flags, the crown,
 // starting and ending a network game, teams, the host, readiness, and the player list menu with its options dialog.
 
+#include "base/core/str.h"
 #include <cstdint>
 #include <cstring>
 #include <array>
@@ -476,7 +477,7 @@ bool cfunc_create_player_options(Struct* params, Context /*context*/)
             return true;
         }
     }
-    if (_stricmp(player_name(player), name) != 0) {
+    if (text::compare_caseless(player_name(player), name) != 0) {
         return true;
     }
     player->flag_bits() |= PlayerFlag::kMarked;

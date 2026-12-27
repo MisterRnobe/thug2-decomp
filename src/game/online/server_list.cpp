@@ -475,7 +475,7 @@ bool ServerListing::has_server(const char* name, uint32_t ip)
             if (!server) {
                 break;
             }
-            if (server->remote_ip() == ip && _stricmp(server->label().data(), name) == 0) {
+            if (server->remote_ip() == ip && text::compare_caseless(server->label().data(), name) == 0) {
                 return true;
             }
         }
@@ -557,7 +557,9 @@ unsigned long __stdcall news_thread(void* argument)
 {
     auto* manager = static_cast<Hub*>(argument);
     ram_stats()->enter_heap_scope(ram_stats()->internet_bottom_up_heap());
+#ifdef _WIN32
     game_spy::get_msleep(kListingPollMilliseconds);
+#endif
     manager->service().assign_service_state(ServiceState::kNewsDownload);
     manager->news().set_request_started_at(frame_clock::get_time());
     auto& buffer = manager->news().news_buffer();
@@ -632,7 +634,7 @@ bool is_thug2_location(const char* location)
     constexpr size_t kCopySize = 256;
     std::array<char, kCopySize> copy{};
     text::copy_cut(copy, location);
-    return _stricmp(std::strtok(copy.data(), ":"), "10thug211") == 0;
+    return text::compare_caseless(std::strtok(copy.data(), ":"), "10thug211") == 0;
 }
 
 // --- The script commands ---

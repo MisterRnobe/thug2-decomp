@@ -4,7 +4,6 @@
 #include "engine/script/cfuncs_engine.h"
 
 #include <array>
-#include <windows.h>
 
 #include <cstdint>
 #include "engine/gfx/lens_flare.h"
@@ -176,15 +175,7 @@ bool cfunc_set_color_buffer_clear(Struct* params, Context /*context*/)
 // 0x00445DD0
 void write_gamma(Gamma gamma)
 {
-    HKEY key = nullptr;
-    if (RegCreateKeyExA(HKEY_CURRENT_USER, R"(Software\Activision\Tony Hawk's Underground 2\Settings\Gamma)", 0,
-                        nullptr, 0, KEY_READ | KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
-        return;
-    }
-    sys::set_registry_value(key, "R", REG_DWORD, &gamma.red, 4);
-    sys::set_registry_value(key, "G", REG_DWORD, &gamma.green, 4);
-    sys::set_registry_value(key, "B", REG_DWORD, &gamma.blue, 4);
-    RegCloseKey(key);
+    sys::save_gamma_settings(gamma.red, gamma.green, gamma.blue);
 }
 
 // 0x00445E60: ApplyChangeGamma color=red|green|blue change=<amount>: the channel's gamma changed by `amount`

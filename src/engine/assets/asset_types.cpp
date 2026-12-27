@@ -440,6 +440,8 @@ int CutsceneResource::read_in(const char* name, bool async, bool /*use_archive*/
     platform_name(name, file.data());
     if (!cutscene->read_in(file.data(), 1, static_cast<int>(async),
                            static_cast<const objects::CutsceneSkater*>(params))) {
+        delete cutscene;
+        memory::pop_mem_profile();
         return -1;
     }
     change_contents(cutscene);

@@ -1,3 +1,6 @@
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The animation blender's channel (gfx::CBlendChannel, anim_blend.h): its timelines, blend value, wobble, speed, flip
 // and loop messages, poses (0x0047DC40-0x0047F24E). From the disassembly.
 
@@ -595,9 +598,29 @@ void BlendChannel::push_timeline(float period)
     timelines_.set_next(node);
 }
 
+static void sample_track(AnimTrack* timeline, Stance* pose, float* weight, objects::ObjectModule* rig)
+{
+    const auto w = current_weight(timeline); // (null when not found: a crash, as the original)
+    auto rounded = static_cast<float>(w);
+    if (!(w <= 0.0)) {
+#ifndef IPAD_COMPACT_POSE
+        skeleton_of(rig); // Original lookup before sampling.
+#else
+        (void)rig;
+#endif
+        timeline->get_poses(pose);
+        *weight = rounded;
+    } else {
+        *weight = 0.0F;
+    }
+}
+
 // 0x0047ED60
 bool BlendChannel::blend_pose(int index)
 {
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::pose);
+#endif
     // Not original - the pose blended on every simulation step, drawn or not (docs/design/simulation-rate.md
     // "Determinism under load": bone-attached objects and the bone positions scripts ask for read it). Original
     // behaviour: nothing done on a step whose frame isn't drawn - if (render::engine_parts().suppress_draw()) return false;
@@ -609,6 +632,29 @@ bool BlendChannel::blend_pose(int index)
         return false;
     }
     skeleton->set_lod(blender_->distance_squared());
+#ifdef IPAD_COMPACT_POSE
+    const auto poses = current_poses();
+    const auto weights = blend_weights();
+    const auto bones = static_cast<size_t>(skeleton->get_num_bones());
+    if (bones > kBlendBoneCount)
+        return false;
+    const auto* bind = skeleton->payload()->bind_translations();
+    int count = 0;
+    for (auto* node = timelines_.next(); node && !is_head(node); node = node->next()) {
+        Stance& pose = core::at(poses, count);
+        std::memcpy(pose.translations.data(), bind, bones * sizeof(maths::Vec4));
+        sample_track(track_of(node), &pose, &core::at(weights, count), bone_rig_);
+        ++count;
+    }
+    Stance& result = core::at(poses, 0);
+    if (count > 1)
+        mix_poses(poses, weights, static_cast<int>(bones), result, count);
+    // Retain scratch entries for partial tracks. The rig reads only its own bones.
+    Stance& destination = core::at(blend_buffer(), index);
+    std::memcpy(destination.rotations.data(), result.rotations.data(), bones * sizeof(maths::QuatRotation));
+    std::memcpy(destination.translations.data(), result.translations.data(), bones * sizeof(maths::Vec4));
+    std::memcpy(destination.valid.data(), result.valid.data(), bones);
+#else
     const int count = count_list_items(&timelines_);
     const RigData* data = skeleton->payload();
     for (int i = 0; i < count; ++i) {
@@ -622,6 +668,7 @@ bool BlendChannel::blend_pose(int index)
         mix_poses(current_poses(), blend_weights(), skeleton->get_num_bones(), core::at(current_poses(), 0), count);
     }
     core::at(blend_buffer(), index) = core::at(current_poses(), 0);
+#endif
     return true;
 }
 
@@ -645,15 +692,7 @@ void BlendChannel::fetch_pose(int index, Stance* pose, float* weight)
             }
         }
     }
-    const X87 w = current_weight(timeline); // (null when not found: a crash, as the original)
-    auto rounded = static_cast<float>(w);
-    if (!(w <= 0.0)) {
-        skeleton_of(bone_rig_); // (read and not used)
-        timeline->get_poses(pose);
-        *weight = rounded;
-    } else {
-        *weight = 0.0F;
-    }
+    sample_track(timeline, pose, weight, bone_rig_);
 }
 
 // --- what scripts and the network ask ---

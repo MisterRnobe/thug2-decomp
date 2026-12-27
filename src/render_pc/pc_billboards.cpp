@@ -19,6 +19,10 @@
 #include "engine/gfx/surface_material.h"
 #include "render_pc/sub_mesh.h"
 #include "engine/gfx/render_camera.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/mobile_range.h"
+#include "render_mobile/world.h"
+#endif
 #include "render_pc/render_state.h"
 #include "render_pc/vertex_buffers.h"
 #include "platform/crt.h"
@@ -178,6 +182,12 @@ uint32_t primitive_count(PrimitiveRun run)
 void draw_billboard_mesh(MeshRef* mesh, const std::array<float, 3>& y_axis, const std::array<float, 3>& x_axis,
                          const std::array<float, 3>& z_axis)
 {
+#ifdef THUG2_IOS_LEGACY
+    const auto& anchor = mesh->billboard()->pivot;
+    if (mobile_range::outside(renderer().render_camera().position, {anchor[0], anchor[1], anchor[2]}, mesh->radius())) {
+        return;
+    }
+#endif
     if (mesh->stride() < kMinSourceStride || mesh->stride() > kMaxSourceStride) {
         return;
     }
@@ -295,7 +305,12 @@ void draw_billboard_mesh(MeshRef* mesh, const std::array<float, 3>& y_axis, cons
     gpu().set_vertex_format(mesh->fvf());
     auto type = static_cast<GpuPrimitive>(mesh->primitive_type());
     if (renderer().shaders_available()) {
-        gpu().draw_indexed(type, 0, 0, mesh->vertex_count(), 0, primitives);
+#ifdef THUG2_IOS_LEGACY
+        if (type != GpuPrimitive::kTriangleStrip ||
+            !mobile::draw_billboard(turned.data(), mesh->vertex_count(), mesh->stride(), mesh->fvf(),
+                                    core::at(mesh->index_buffers(), 0)->buffer(), primitives))
+#endif
+            gpu().draw_indexed(type, 0, 0, mesh->vertex_count(), 0, primitives);
     } else {
         for (uint32_t pass = 0; pass < mesh->material()->pass_count(); ++pass) {
             mesh->material()->submit_pass(pass, ((mesh->flags() & 4) != 0U) ? mesh->color().data() : nullptr);

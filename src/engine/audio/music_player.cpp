@@ -4,12 +4,18 @@
 #include "engine/audio/music_player.h"
 #include "engine/audio/audio_handles.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#ifdef __APPLE__
+#include <stdlib.h>
+#include <cstdio>
+#endif
 #include <cstring>
 #include <array>
 #include <iterator>
@@ -23,7 +29,7 @@
 #include "base/maths/random.h"
 #include "engine/audio/music_api.h"
 #include "engine/audio/music_log.h"
-#include "engine/audio/stream.h"
+#include "engine/audio/stream_playback.h"
 #include "engine/script/cscript.h"
 #include "engine/script/param_struct.h"
 #include "engine/sound/sfx.h"
@@ -514,7 +520,12 @@ void play_track(const char* name, bool loop)
     const float volume = list != 0 && !at_music_volume ? sfx_volume() : current_music_volume();
     get_looping() = loop;
     music_log::track_started(playing); // NOT ORIGINAL - [debug] music_log
-    if (play_track_by_name(playing, volume) || game_config::from_cd()) { // (the debug checks)
+    const bool opened = play_track_by_name(playing, volume);
+#ifdef THUG2_IOS_LEGACY
+    std::fprintf(stderr, "music: list=%d tracks=%d random=%d loop=%d opened=%d track=%s\n",
+                 list, core::at(get_playlists(), list).count, int(random_order()), int(loop), int(opened), playing);
+#endif
+    if (opened || game_config::from_cd()) { // (the debug checks)
         return;
     }
     // It doesn't play: switch it off.
@@ -537,7 +548,13 @@ int shuffle_random(int count)
     if (count == 0) {
         return game;
     }
+#ifdef __APPLE__
+    // Apple entry points skip init_pc_setup. Keep the playlist independent
+    // of the C runtime RNG shared with controller reconnect delays.
+    return static_cast<int>(arc4random_uniform(static_cast<uint32_t>(count)));
+#else
     return std::rand() % count;
+#endif
 }
 
 // 0x00452200
@@ -581,6 +598,9 @@ void play_next_track()
             }
         }
         order_count() = count;
+#ifdef THUG2_IOS_LEGACY
+        std::fprintf(stderr, "music: shuffle enabled=%d total=%d\n", count, list.count);
+#endif
         debug::printf("shuffling random song order num_songs=%i\n",
                       count); // "shuffling random song order num_songs=%i\n"
         // 2000 swaps of two random places. PartyMod draws them with shuffle_random; the original with
@@ -810,6 +830,7 @@ int get_num_soundtracks() { return user_soundtrack_count(); }
 // 0x004B2360
 const char* get_soundtrack_name(int index)
 {
+#ifdef _WIN32
     auto& name = shuffle_state().soundtrack_name_;
     const wchar_t* wide = user_soundtrack_name(index); // (null past the last)
     if (wide) {
@@ -837,6 +858,10 @@ const char* get_soundtrack_name(int index)
         }
     }
     return name.data();
+#else
+    (void)index;
+    return "~"; // No user soundtracks in the silent backend.
+#endif
 }
 
 // 0x00450430

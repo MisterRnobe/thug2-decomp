@@ -1,4 +1,7 @@
-// The PC geom: see geom.h. The maths follows the original's x87 code (values kept as maths::X87 where it keeps
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/world.h"
+#endif
+// The PC geom: see geom.h. The maths follows the original's x87 code (values kept in double precision where it keeps
 // them in registers, rounded to float where it stores them).
 
 #include "render_pc/geom.h"
@@ -800,10 +803,13 @@ void PcGeom::set_vertices(std::span<const maths::Vec4> in)
         core::at(mesh->centre(), 0) = cx;
         core::at(mesh->centre(), 1) = cy;
         core::at(mesh->centre(), 2) = static_cast<float>(cz);
-        const X87 ex = X87(box.max.x) - cx;
-        const X87 ey = X87(box.max.y) - cy;
-        const X87 ez = X87(box.max.z) - cz;
-        mesh->set_radius(static_cast<float>(maths::x87fn::sqrt((ez * ez) + (ey * ey) + (ex * ex))));
+        const double ex = static_cast<double>(box.max.x) - cx;
+        const double ey = static_cast<double>(box.max.y) - cy;
+        const double ez = static_cast<double>(box.max.z) - static_cast<double>(cz);
+        mesh->set_radius(static_cast<float>(std::sqrt((ez * ez) + (ey * ey) + (ex * ex))));
+#ifdef THUG2_IOS_LEGACY
+        mobile::bounds_changed(mesh);
+#endif
     }
 }
 

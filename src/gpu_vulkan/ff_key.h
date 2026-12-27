@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/gfx/pixel_program.h"
 
 #include <array>
 #include <cstddef>
@@ -113,16 +114,7 @@ enum class ColourSource : uint8_t {
 
 // What replaces the texture stages: nothing (the stages run), or one of the game's ps.1.1 pixel shaders
 // (render_pc/pixel_shaders.cpp), each ported to GLSL by ff_shaders.cpp.
-enum class PixelProgram : uint8_t {
-    kStages = 0,                    // the fixed-function texture stages
-    kTextureVertexX4 = 1,           // texture x pass colour x vertex colour x4, vertex alpha x texture alpha x2
-    kVertexFactor = 2,              // vertex colour x pass colour x2, vertex alpha
-    kBloomCutoff = 3,               // the bloom's cut-off: the texel where it is brighter than c0, else black
-    kVertexAlphaTextureAlpha = 4,   // vertex alpha x texture alpha x2, in all four channels
-    kConstantAlphaTextureAlpha = 5, // c4's alpha x texture alpha x2, in all four channels
-    kTextureConstantAlpha = 6,      // texture x pass colour x vertex colour x4, c4's alpha x texture alpha x2
-    kMaterial = 7,                  // a material's generated shader: FragmentKey's material_* fields
-};
+using ::render::PixelProgram;
 
 // The vertex format's bits the key reads (D3DFVF_).
 constexpr uint32_t kFvfXyz = 0x002U;

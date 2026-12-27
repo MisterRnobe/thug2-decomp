@@ -156,6 +156,7 @@ protected:
 };
 
 // The context app/ installed (with the Gpu).
+bool has_gpu_context();
 GpuContext& gpu_context();
 void install_gpu_context(GpuContext& context);
 

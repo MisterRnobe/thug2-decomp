@@ -228,7 +228,7 @@ struct KeyEvent {
 // l_param (bit 30: auto-repeat; negative: a key release). PartyMod calls it for SDL's text input.
 void key_input(KeyEvent key_event);
 
-// 0x005BDF30: a key press from the window's messages (virtual key codes): F5 refreshes the network server
+// 0x005BDF30: a key press translated to an SDL keycode: F5 refreshes the network server
 // list while it's shown; otherwise, with typed keys wanted, the arrow keys (in a menu) or F1-F4 are queued
 // as 0x14-0x17 / 0x1B-0x1E.
 void special_key_input(KeyEvent key_event);

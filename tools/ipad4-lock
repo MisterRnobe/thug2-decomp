@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Run a local device session under an exclusive lock on calories-pi or the local USB host."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+# Only this SSH channel owns the file descriptor. A heartbeat bounds the
+# lifetime of a half-open connection even when the laptop goes to sleep.
+REMOTE = r'''
+import fcntl, os, select, sys, time
+from pathlib import Path
+
+os.umask(0o077)
+path = Path.home() / ".local/state/ipad4"
+path.mkdir(parents=True, exist_ok=True)
+name, mode = sys.argv[1:]
+with (path / "device.lock").open("a+") as lock:
+    waiting = False
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if not waiting:
+                lock.seek(0)
+                print("busy: " + (lock.read().strip() or "acquiring"), flush=True)
+                waiting = True
+            if mode != "wait":
+                sys.exit(75)
+            if select.select([sys.stdin], [], [], 1)[0] and not os.read(0, 256):
+                sys.exit(1)
+    if mode == "status":
+        print("free", flush=True)
+        sys.exit(0)
+    lock.seek(0)
+    lock.truncate()
+    lock.write(name + " since " + time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()))
+    lock.flush()
+    print("locked", flush=True)
+    while select.select([sys.stdin], [], [], 45)[0]:
+        if not os.read(0, 256):
+            break
+'''
+
+def usb_session(cmd, mode, owner):
+    # FO2 uses the same inode. Never unlink it or truncate before locking.
+    with open("/tmp/ipad4-usb.lock", "a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("ipad4: USB busy", file=sys.stderr, flush=True)
+            if mode != "wait":
+                return 75
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if mode == "status":
+            print("free")
+            return 0
+        print(f"ipad4: USB locked by {owner}", file=sys.stderr, flush=True)
+        # Keep the lock across exec, including any shell cleanup trap.
+        os.set_inheritable(lock.fileno(), True)
+        os.execvp(cmd[0], cmd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--usb", action="store_true", help="use the shared Mac lock for airmonitor-ipad")
+    parser.add_argument("--owner", default=Path.cwd().name)
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--status", action="store_true")
+    options.add_argument("--try", action="store_true", dest="once")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    cmd = args.command
+    if cmd[:1] == ["--"]:
+        cmd = cmd[1:]
+    if bool(cmd) == args.status:
+        parser.error("use --status or -- command [args...]")
+    if not args.owner.isprintable() or len(args.owner) > 80:
+        parser.error("invalid owner")
+    mode = "status" if args.status else "try" if args.once else "wait"
+    if args.usb:
+        return usb_session(cmd, mode, args.owner)
+    ssh = subprocess.Popen(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+                            "calories-pi", shlex.join(["python3", "-c", REMOTE, args.owner, mode])],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                           start_new_session=True)
+    child = None
+    try:
+        for response in ssh.stdout:
+            print("ipad4:", response.strip(), file=sys.stderr, flush=True)
+            if response.strip() == "locked":
+                break
+        else:
+            code = ssh.wait()
+            return code if code or args.status else 1
+        child = subprocess.Popen(cmd, start_new_session=True)
+        heartbeat = 0
+        while child.poll() is None:
+            if ssh.poll() is not None:
+                raise BrokenPipeError
+            if time.monotonic() >= heartbeat:
+                ssh.stdin.write(".")
+                ssh.stdin.flush()
+                heartbeat = time.monotonic() + 5
+            time.sleep(.2)
+        return child.returncode
+    except BrokenPipeError:
+        print("ipad4: lock connection lost, stopping command", file=sys.stderr)
+        return 1
+    finally:
+        if child and child.poll() is None:
+            os.killpg(child.pid, signal.SIGTERM)
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+        try:
+            ssh.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            ssh.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            ssh.kill()
+            ssh.wait()
+
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+if __name__ == "__main__":
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, interrupt)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

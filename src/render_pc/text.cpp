@@ -1,3 +1,9 @@
+#include "engine/ui/ru_language.h"
+#include "render_pc/ru_font.h"
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <fstream>
+#endif
 // Bitmap font text: measuring and drawing, with PartyMod's button glyphs (engine/gfx/glyphs.h) built in.
 // Contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md (PartyMod's changes in it).
 
@@ -29,6 +35,7 @@
 #include "engine/gfx/font.h"
 #include "formats/byte_stream.h"
 #include "formats/font_format.h"
+#include "platform/run_log.h"
 #include "engine/gfx/glyphs.h"
 #include "render_pc/render_state.h"
 #include "engine/pad_input/device.h"
@@ -43,6 +50,10 @@
 #include "engine/gfx/screen_2d.h"
 #include "engine/gfx/engine_parts.h"
 #include "base/maths/rect.h"
+
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/gles/hud.h"
+#endif
 
 namespace render {
 
@@ -288,8 +299,8 @@ void GlyphRun::draw_key_char(char character, float* pen_x, float pen_y)
         return;
     }
     const Char* glyph = &font->glyph(core::at(font->map(), static_cast<uint8_t>(character)));
-    // (x87: top and bottom stay in registers until stored)
-    const X87 top = (X87(font->base() - glyph->baseline) * yscale * scale_y) + pen_y;
+    // (x87: top and bottom stay at double precision until stored)
+    const X87 top = ((X87(font->base()) - glyph->baseline) * yscale * scale_y) + pen_y;
     const float left = *pen_x;
     auto right = static_cast<float>((glyph->w * scale_x * xscale) + left);
     const X87 bottom = (glyph->h * scale_y * yscale) + top;
@@ -441,7 +452,7 @@ void GlyphRun::draw()
                 glyph = &char_font->glyph(core::at(char_font->map(), static_cast<uint8_t>(*cursor)));
             }
             auto top = static_cast<float>(
-                (X87(char_font->base() - glyph->baseline) * yscale * scale_y) + pos_y);
+                ((static_cast<double>(char_font->base()) - glyph->baseline) * yscale * scale_y) + pos_y);
             const TextEffect* text_effect =
                 effects ? &core::at(effect_records, effect / static_cast<int>(sizeof(TextEffect))) : nullptr;
             float right = 0.0F;
@@ -556,6 +567,38 @@ uint32_t get_u32(const uint8_t* bytes)
     return value;
 }
 
+#ifdef __APPLE__
+// Both Apple targets package the host-baked page in the bundle. Keep the
+// existing bitmap path for loose builds and for comparing the original metrics.
+void load_menu_page(std::vector<uint8_t>& contents)
+{
+    const char* mode = std::getenv("THUG2_MENU_FONT");
+    if (mode && std::string_view(mode) == "legacy") return;
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    if (!bundle) return;
+    CFURLRef url = CFBundleCopyResourceURL(bundle, CFSTR("ru-small"), CFSTR("fnt"), nullptr);
+    if (!url) return;
+    std::array<UInt8, 4096> path{};
+    const bool found = CFURLGetFileSystemRepresentation(url, true, path.data(), path.size());
+    CFRelease(url);
+    if (!found) return;
+    std::ifstream input(reinterpret_cast<const char*>(path.data()), std::ios::binary | std::ios::ate);
+    if (!input) return;
+    const auto length = input.tellg();
+    constexpr auto page_bytes = 1024 * 1024 * 4;
+    if (length < page_bytes + 40 || length > page_bytes + 40 + 256 * 14) return;
+    input.seekg(0);
+    std::vector<uint8_t> data(static_cast<size_t>(length));
+    if (!input.read(reinterpret_cast<char*>(data.data()), length)) return;
+    const uint32_t count = get_u32(data.data() + 8);
+    if (count > 256 || data.size() != page_bytes + 40 + 14 * count) return;
+    const auto* page = data.data() + 20 + count * 6;
+    if (u16(page + 4) != 1024 || u16(page + 6) != 1024 ||
+        get_u32(page + 8) != 0x49554448 || get_u32(page + 12) != 4) return;
+    contents.swap(data);
+}
+#endif
+
 } // namespace
 
 // 0x004CEF00
@@ -585,6 +628,15 @@ void GlyphRun::close_sketch()
         return;
     }
     const TypefaceData* texture_font = get_texture_font() ? get_texture_font() : font;
+#ifdef THUG2_IOS_LEGACY
+    if (!engine_parts().suppress_draw() &&
+        gles::draw_hud(texture_font->texture(), vertex_store().data(), count, quad_indices().data(), true)) {
+        renderer().count_draw(count / 2);
+        get_vertex_count() = 0;
+        get_texture_font() = nullptr;
+        return;
+    }
+#endif
     set_pixel_shader(nullptr, nullptr); // (no pixel shader)
     set_texture_stage_state(0, 1, kTextureOpModulate2x);   // colour: texture x diffuse, doubled
     set_texture_stage_state(0, 2, 2);
@@ -598,9 +650,25 @@ void GlyphRun::close_sketch()
     gpu().set_render_state(GpuRenderState::kCullMode, gpu_value::kCullNone);
     if (!engine_parts().suppress_draw()) {                                                      // (rendering not skipped)
         renderer().count_draw(count / 2); // the frame's draw calls and triangles
-        gpu().draw_indexed_from_memory(GpuPrimitive::kTriangleList, 0, static_cast<uint32_t>(count),
+        [[maybe_unused]] const long result = gpu().draw_indexed_from_memory(GpuPrimitive::kTriangleList, 0, static_cast<uint32_t>(count),
                                        static_cast<uint32_t>(count / 2), quad_indices().data(),
                                        gpu_value::kFormatIndex16, vertex_store().data(), sizeof(TextVertex));
+#ifdef __APPLE__
+        // The first batch can be fully transparent while a menu fades in. Sample a visible batch separately.
+        static bool logged_clear = false;
+        static bool logged_coloured = false;
+        const auto batch = std::span(vertex_store()).first(static_cast<size_t>(count));
+        if (!logged_clear || !logged_coloured) {
+            const auto ink = std::find_if(batch.begin(), batch.end(), [](const TextVertex& v) { return v.color >> 24; });
+            bool& reported = ink == batch.end() ? logged_clear : logged_coloured;
+            if (!reported) {
+                reported = true;
+                const TextVertex& v = ink == batch.end() ? batch.front() : *ink;
+                get_log("text batch: %d glyphs at %.1f, %.1f, depth %.4g, ARGB %08x, GPU result %ld",
+                        count / 4, v.x, v.y, v.z, v.color, result);
+            }
+        }
+#endif
     }
     set_texture_stage_state(0, 1, 4); // colour and alpha back to texture x diffuse
     set_texture_stage_state(0, 4, 4);
@@ -622,7 +690,7 @@ TypefaceData* TypefaceData::read_in(const char* name)
     text::format_to(path, "fonts/%s.fnt.xbx", name);
     file::Hdl file = file::unseal(path.data(), "rb");
     if (!file) {
-        debug::printf("font %s: no file\n", path.data());
+        get_log("font %s: no file", path.data());
         return nullptr;
     }
     contents.resize(file::get_file_size(file));
@@ -630,6 +698,9 @@ TypefaceData* TypefaceData::read_in(const char* name)
         contents.empty() ? 0 : file::get_take_in(contents.data(), static_cast<int>(contents.size()), 1, file);
     file::shut(file);
     contents.resize(read > 0 ? static_cast<size_t>(read) : 0);
+#ifdef __APPLE__
+    if (ru_ui::enabled() && std::string_view(name) == "small") load_menu_page(contents);
+#endif
     util::ByteReader reader(contents.data(), contents.size());
     font_format::Header header;
     std::array<font_format::GlyphEntry, font_format::kMaxGlyphs> entries;
@@ -637,21 +708,33 @@ TypefaceData* TypefaceData::read_in(const char* name)
     if (!font_format::read_header(reader, &header) ||
         !font_format::read_glyph_entries(reader, header.glyph_count, entries) ||
         !font_format::read_page(reader, &page)) {
-        debug::printf("font %s damaged: cut short or %d glyphs\n", name, header.glyph_count);
+        get_log("font %s damaged: cut short or %d glyphs", name, header.glyph_count);
         return nullptr;
     }
     const uint32_t size = font_format::texel_count(page);
     const std::span<const uint8_t> page_bytes = reader.rest();
-    reader.skip(size + font_format::kPaletteSize);
+    const uint32_t hd_scale = page.hd_scale;
+    reader.skip(hd_scale != 1 ? static_cast<size_t>(size) * 4 : size + font_format::kPaletteSize);
     std::array<font_format::GlyphRect, font_format::kMaxGlyphs> rects;
     if (!font_format::read_glyph_rects(reader, header.glyph_count, rects)) {
-        debug::printf("font %s damaged: its page or rectangles cut short\n", name);
+        get_log("font %s damaged: its page or rectangles cut short", name);
         return nullptr;
     }
     const int count = header.glyph_count;
-    // (the skip above passed: the page's texels and its palette are in the file)
-    const std::span<const uint8_t> texels = page_bytes.first(size);
-    const std::span<const uint8_t> palette_bytes = page_bytes.subspan(size, font_format::kPaletteSize);
+    int total = count;
+#ifdef __APPLE__
+    ru_ui::Atlas atlas;
+    const std::string_view face(name);
+    if (ru_ui::enabled() && header.format == 1 && hd_scale == 1 && page.width == 256 && page.height == 256 &&
+        count + ru_ui::Atlas::letters <= font_format::kMaxGlyphs &&
+        (face == "testtitle" || face == "dialog" || face == "small" || face == "newtrickfont") &&
+        atlas.build(face)) {
+        total += ru_ui::Atlas::letters;
+    }
+#endif
+    // (the skip above passed: the page's texels - and, in the original page, its palette - are in the file)
+    const std::span<const uint8_t> texels = page_bytes.first(hd_scale != 1 ? static_cast<size_t>(size) * 4 : size);
+    const std::span<const uint8_t> palette_bytes = hd_scale != 1 ? std::span<const uint8_t>() : page_bytes.subspan(size, font_format::kPaletteSize);
 
     auto* font = static_cast<TypefaceData*>(memory::alloc(sizeof(TypefaceData)));
     if (font) {
@@ -663,8 +746,8 @@ TypefaceData* TypefaceData::read_in(const char* name)
     font->base_ = header.base;
     std::memset(font->map_.data(), 0, sizeof(font->map_));
     std::memset(font->special_map_.data(), 0, sizeof(font->special_map_));
-    font->chars = static_cast<Char*>(memory::alloc(static_cast<uint32_t>(count) * sizeof(Char)));
-    font->glyph_count_ = static_cast<uint16_t>(count);
+    font->chars = static_cast<Char*>(memory::alloc(static_cast<uint32_t>(total) * sizeof(Char)));
+    font->glyph_count_ = static_cast<uint16_t>(total);
 
     // The character map: which glyph each character (and special glyph) is.
     if (font->format == 1) {
@@ -707,13 +790,18 @@ TypefaceData* TypefaceData::read_in(const char* name)
     // The texture: created on the device, its palette's colours (RGBA, PS2 alpha) made ARGB with alpha doubled
     // (0x80 and over: opaque), and the pixels written through it (the rows packed: the pitch isn't used).
     const uint32_t width = page.width;
-    const uint32_t height = page.height;
-    // NOT ORIGINAL (round FONTFIX) - a sharp page (font_format::kSharpPageMark: another game's bitmap font) is made
-    // `magnify` times larger, each texel a block of magnify x magnify, so the filter that scales it to the screen
-    // blends only the blocks' edges: its pixels stay square at any size (sharp bilinear) where the plain page smears
-    // them. The blocks are the whole number of screen pixels a texel covers at scale 1 (the display factor, rounded
-    // down: never shrunk). The glyphs' texture coordinates are fractions of the page, the same at any size.
-    const uint32_t magnify = page.sharp ? sharp_page_magnify() : 1U;
+    const uint32_t height = total == count ? page.height : 512;
+#ifdef __APPLE__
+    for (int i = 0; i < total - count; ++i) {
+        const char latin = (face == "small" || face == "testtitle" || face == "dialog") ? atlas.latin(i) : 0;
+        core::at(font->map_, atlas.code(i)) = latin ? core::at(font->map_, latin) : static_cast<uint8_t>(count + i);
+        font->glyph(static_cast<size_t>(count + i)).baseline = 20;
+        core::at(rects, count + i) = {static_cast<uint16_t>(1 + i % 8 * 32),
+                                     static_cast<uint16_t>(257 + i / 8 * 28),
+                                     static_cast<uint16_t>(atlas.widths[i]), 26};
+    }
+#endif
+    const uint32_t magnify = page.sharp && total == count ? sharp_page_magnify() : 1U;
     GpuTexture* texture = nullptr;
     const long created = gpu().create_texture({.width = width * magnify,
                                                .height = height * magnify,
@@ -727,32 +815,45 @@ TypefaceData* TypefaceData::read_in(const char* name)
         return nullptr;
     }
     // (not original - both buffers owned: the original left them allocated when the texture couldn't be locked)
-    memory::HeapPtr<uint8_t> indices = memory::heap_ptr<uint8_t>(memory::alloc(size));
-    std::array<uint32_t, kPaletteSize> palette{};
-    std::memcpy(indices.get(), texels.data(), size);
-    std::memcpy(palette.data(), palette_bytes.data(), font_format::kPaletteSize);
-    for (uint32_t& color : palette) {
-        const uint32_t argb = (color >> 16 & 0xFF) | (color & 0xFF) << 16 | (color & 0xFF00FF00);
-        uint32_t alpha = argb >> kAlphaShift;
-        alpha = alpha >= kHalfAlpha ? kFullAlpha : alpha << 1;
-        color = alpha << kAlphaShift | (argb & kRgbMask);
+    memory::HeapPtr<uint8_t> indices;
+    memory::HeapPtr<uint32_t> game_pixels;
+    const void* pixels = nullptr;
+    if (hd_scale != 1) {
+        // (not original - HD menu UI: the texels as they are, in a buffer from the C runtime's heap - 4-16 MB, more
+        // than the game's heap may have free while the front end loads)
+        pixels = texels.data(); // contents stays alive until after the texture upload
+    } else {
+        indices = memory::heap_ptr<uint8_t>(memory::alloc(size));
+        std::array<uint32_t, kPaletteSize> palette{};
+        std::memcpy(indices.get(), texels.data(), size);
+        std::memcpy(palette.data(), palette_bytes.data(), font_format::kPaletteSize);
+        for (uint32_t& color : palette) {
+            const uint32_t argb = (color >> 16 & 0xFF) | (color & 0xFF) << 16 | (color & 0xFF00FF00);
+            uint32_t alpha = argb >> kAlphaShift;
+            alpha = alpha >= kHalfAlpha ? kFullAlpha : alpha << 1;
+            color = alpha << kAlphaShift | (argb & kRgbMask);
+        }
+        game_pixels = memory::heap_ptr<uint32_t>(memory::alloc(size * 4));
+        pixels = game_pixels.get();
+        // palette indices -> colours
+        os_layer::expand_palette(game_pixels.get(), indices.get(), static_cast<int>(size), palette.data());
     }
-    memory::HeapPtr<uint32_t> game_pixels = memory::heap_ptr<uint32_t>(memory::alloc(size * 4));
-    uint32_t* pixels = game_pixels.get();
-    // palette indices -> colours
-    os_layer::expand_palette(pixels, indices.get(), static_cast<int>(size), palette.data());
     GpuLockedRect locked;
     if (gpu().lock_texture(texture, 0, &locked, nullptr, 0) != gpu_value::kResultOk) {
         return nullptr;
     }
-    if (magnify == 1U) {
+    if (magnify == 1) {
         std::memcpy(locked.bits, pixels, std::size_t{size} * 4);
     } else {
-        write_blocks(locked, std::span<const uint32_t>(pixels, size), {.width = width, .height = height}, magnify);
+        write_blocks(locked, std::span<const uint32_t>(game_pixels.get(), size), {.width=width,.height=height}, magnify);
     }
+#ifdef __APPLE__
+    if (total != count)
+        std::memcpy(static_cast<uint32_t*>(locked.bits) + size, atlas.pixels.data(), atlas.pixels.size() * 4);
+#endif
     gpu().unlock_texture(texture, 0);
-    if (page.sharp) { // (NOT ORIGINAL, round BATCH14: kept to make it again at another size)
-        const std::span<const uint32_t> colours(pixels, size);
+    if (page.sharp && total == count) { // (NOT ORIGINAL, round BATCH14: kept to make it again at another size)
+        const std::span<const uint32_t> colours(game_pixels.get(), size);
         sharp_pages()[font] = {.colours = std::vector<uint32_t>(colours.begin(), colours.end()),
                                .width = width,
                                .height = height,
@@ -762,9 +863,10 @@ TypefaceData* TypefaceData::read_in(const char* name)
     game_pixels.reset();
 
     // The glyphs' rectangles: texture coordinates (the right/bottom ones from the unrounded left/top) and sizes.
-    const X87 texels_wide = static_cast<int>(width);
-    const X87 texels_high = static_cast<int>(height);
-    for (int i = 0; i < count; ++i) {
+    // (not original - HD menu UI: an upscaled page's size divided by its scale, the rectangles' own pixels)
+    const double texels_wide = static_cast<int>(width / hd_scale);
+    const double texels_high = static_cast<int>(height / hd_scale);
+    for (int i = 0; i < total; ++i) {
         const font_format::GlyphRect& rect = core::at(rects, i);
         Char& glyph = font->glyph(static_cast<std::size_t>(i));
         glyph.w = rect.w;
@@ -777,6 +879,7 @@ TypefaceData* TypefaceData::read_in(const char* name)
         glyph.v1 = static_cast<float>((glyph.h / texels_high) + v0);
     }
 
+    get_log("font loaded: %s (%d glyphs, %ux%u)", name, total, width, height);
     font->next = typeface_chain();
     typeface_chain() = font;
     font->blank_gap_ = static_cast<int16_t>(font->glyph(core::at(font->map_, 'I')).w);

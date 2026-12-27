@@ -2,6 +2,7 @@
 // the details' remaining virtuals and both deleting destructors; 0x00467710-0x004680DE). See cutscene.h.
 
 #include <memory>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <new>
@@ -97,7 +98,10 @@ bool CinematicTable::finish_loading(int /*unused*/)
 {
     memory::Hub* manager = memory::Hub::get_pull();
     manager->enter_heap_scope((flag_34b_0_ != 0U) ? manager->cinematic_low_heap() : manager->bottom_up_heap());
-    load_from_bundle();
+    if (!load_from_bundle()) {
+        manager->leave_heap_scope();
+        return false;
+    }
     mark_loaded_models();
     add_cutscene_lights();
     memory::Hub::get_pull()->leave_heap_scope();
@@ -167,9 +171,14 @@ bool CinematicTable::read_in(const char* path, int a2, int /*unused*/, const Cut
     bundle_ptr_->set_heaps({.file_heap_ = file_heap, .asset_heap_ = asset_heap});
     memory::Hub::get_pull()->leave_heap_scope();
     memory::Hub::get_pull()->enter_heap_scope(asset_heap);
-    bundle_ptr_->read_in(path, a2, 0);
+    const bool read = bundle_ptr_->read_in(path, a2, 0);
     memory::Hub::get_pull()->leave_heap_scope();
-    finish_loading(a2);
+    if (!read || !finish_loading(a2)) {
+        std::fprintf(stderr, "cutscene: failed %s, read=%d entries=%d camera=%d objects=%d\n",
+                     path, int(read), bundle_ptr_->num(), camera_parts_, object_parts_);
+        return false;
+    }
+    std::fprintf(stderr, "cutscene: loaded %s camera=%d objects=%d\n", path, camera_parts_, object_parts_);
     ready_flag_ = true;
     return true;
 }
@@ -184,7 +193,7 @@ bool CinematicTable::is_loaded()
         if (!bundle_ptr_->is_loaded()) {
             return false;
         }
-        finish_loading(1);
+        if (!finish_loading(1)) return false;
         ready_flag_ = true;
         return true;
     }

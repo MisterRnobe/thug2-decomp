@@ -169,6 +169,12 @@ const char* format_with_separators(int value, InLanguage in)
     return separated_number().data();
 }
 
+bool starts_with_caseless(std::string_view text, std::string_view prefix)
+{
+    return text.size() >= prefix.size() &&
+           std::ranges::equal(text.substr(0, prefix.size()), prefix, {}, get_lower, get_lower);
+}
+
 // 0x00402120
 int compare_caseless(const char* a, const char* b)
 {

@@ -7,6 +7,17 @@
 build/
 out/
 .vs/
+/bins/
+*.mdf
+*.mds
+*.iso
+*.ipa
+*.app/
+*.dSYM/
+*.o
+*.obj
+*.dylib
+/thug2-decomp
 
 # Data extracted from the game exe (regenerable with tools/, not ours to publish)
 data/derived/
@@ -38,3 +49,7 @@ node_modules/
 # (round REMASTER: the levels' lighting sample sets - tools/game/light_samples.ts)
 !/data/light_samples/
 .DS_Store
+
+# Local filesystem mount and runtime identity
+/arcadia/
+/id.bin

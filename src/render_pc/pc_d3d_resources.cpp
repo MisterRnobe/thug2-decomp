@@ -2,8 +2,6 @@
 
 #include "render_pc/pc_d3d_resources.h"
 
-#include <windows.h>
-
 #include "engine/gfx/gpu.h"
 #include "engine/gfx/gpu_context.h"
 #include "engine/gfx/gpu_handles.h"
@@ -205,11 +203,11 @@ long begin_occlusion_query()
 {
     render::GpuQuery* query = nullptr;
     long result = render::gpu().create_occlusion_query(&query);
-    if (FAILED(result)) {
+    if (static_cast<int32_t>(result) < 0) {
         return result;
     }
     result = render::gpu().begin_query(query);
-    if (FAILED(result)) {
+    if (static_cast<int32_t>(result) < 0) {
         render::gpu().release_query(query);
         return result;
     }
@@ -225,10 +223,10 @@ long end_occlusion_query(uint32_t key)
         return render::gpu_value::kResultNotFound;
     }
     if (ended_queries().contains(key)) {
-        return E_FAIL;
+        return render::gpu_value::kResultFail;
     }
     const long result = render::gpu().end_query(query);
-    if (FAILED(result)) {
+    if (static_cast<int32_t>(result) < 0) {
         render::gpu().release_query(query); // (and kept all the same, as in the original)
     }
     ended_queries().insert({key, query});
@@ -245,7 +243,7 @@ long get_occlusion_result(uint32_t key, uint32_t* pixels)
     }
     render::GpuQuery* query = it->second;
     const long result = render::gpu().query_result(query, pixels, sizeof(uint32_t), 0);
-    if (result == S_OK) {
+    if (result == render::gpu_value::kResultOk) {
         ended_queries().erase(it);
         render::gpu().release_query(query);
     }

@@ -309,6 +309,12 @@ void set_screen_field_of_view(float degrees)
 // 0x004A0EB0
 uint32_t request_occlusion_query(OcclusionRequest* request)
 {
+#ifdef THUG2_IOS_LEGACY
+    // The ES 2 backend cannot count visible samples for lens flares.
+    // Reject before reserving a slot that would never receive a result.
+    (void)request;
+    return 0;
+#else
     if (occlusion_request_count() >= 3) {
         return 0;
     }
@@ -324,6 +330,7 @@ uint32_t request_occlusion_query(OcclusionRequest* request)
     core::at(view_setup().occlusion_requests(), occlusion_request_count()) = *request;
     ++occlusion_request_count();
     return slot;
+#endif
 }
 
 // 0x004A0F30

@@ -1,6 +1,9 @@
 // The PC primitive drawer: see pc_primitive.h.
 
 #include "render_pc/pc_primitive.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/mobile_particles.h"
+#endif
 
 #include <cstdint>
 #include <span>
@@ -141,6 +144,17 @@ void PcPrimitive::render()
     void* out = os_layer::lock_dynamic_vertices(vertex_count_, stride_, &buffer, {.first_vertex_ = &first_vertex, .room = &room});
     std::memcpy(out, vertices_, static_cast<uint32_t>(vertex_count_ * stride_));
     os_layer::unlock_dynamic_vertices(vertex_count_, stride_);
+#ifdef THUG2_IOS_LEGACY
+    if (vertex_format_ == (kFvfXyz | kFvfDiffuse | kFvfTex1) && stride_ == 24) {
+        using mobile_particles::Shape;
+        const auto shape = type_ == 0 ? Shape::Lines : type_ == 2 ? Shape::Triangles : Shape::Quads;
+        const auto count = vertex_count_ / (type_ == 2 ? 3 : 2);
+        if (mobile_particles::draw_stream(shape, buffer, first_vertex, stride_, count)) {
+            renderer().count_draw(count);
+            return;
+        }
+    }
+#endif
     gpu().set_stream_source(0, buffer, 0, stride_);
     int primitives = 0;
     if (type_ == 0) {

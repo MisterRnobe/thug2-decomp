@@ -123,7 +123,7 @@ private:
     std::array<uint8_t, 3> pad31{};
     std::array<float, 4> lod_distances_{}; // +0x34 (inches)
     int frames_before_lod_{3}; // +0x44
-    uint32_t unused48_{};    // +0x48
+    // Reuse the previously unused 0x48 slot on 32-bit targets.
     // NOT ORIGINAL (round TWINTH25) - set_suspend_as_source's first-frames counter, THPS4's moving object's +0x2A4: 3
     // from its constructor (0x0049F721), 3 again and one off at once when its node's object is made (vtable +0x4C,
     // 0x004A2240 -> 0x004A2260(1)) - so 2; one off per update proper.

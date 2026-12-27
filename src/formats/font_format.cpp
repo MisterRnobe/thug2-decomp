@@ -37,8 +37,10 @@ bool read_page(util::ByteReader& reader, Page* out)
     reader.u32();
     out->width = reader.u16();
     out->height = reader.u16();
-    reader.u32(); // (+8: not read)
-    out->sharp = reader.u32() == kSharpPageMark;
+    const auto kind = reader.u32();
+    const auto mark = reader.u32();
+    out->sharp = mark == kSharpPageMark;
+    out->hd_scale = kind == 0x49554448 && mark == 4 && out->width == 1024 && out->height == 1024 ? 4 : 1;
     return reader.ok();
 }
 

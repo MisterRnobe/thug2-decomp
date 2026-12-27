@@ -5,12 +5,16 @@
 #include <array>
 #include <span>
 #include <string>
-#include <windows.h> // OVERLAPPED: the asynchronous reads
+#include <mutex>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "base/core/checked_index.h"
 #include "base/core/all_ones.h"
 #include "base/core/layout_32bit.h"
 #include "engine/file/disk.h"
+#include "engine/audio/stream_playback.h"
 #include "base/core/checksums.h"
 
 namespace media {
@@ -22,6 +26,12 @@ struct MovieHeader;
 // The pcm.wad stream class left from the console versions (WadStream) is still created in places, but its
 // playing is compiled out on PC (its update, volume and "done" calls are linker-folded stubs).
 namespace audio {
+#ifdef _WIN32
+using StreamReadControl = OVERLAPPED;
+#else
+struct StreamReadControl;
+#endif
+std::recursive_mutex& stream_mutex();
 constexpr size_t kStandingSlots = 9;         // WadStream: the standings by status index
 constexpr size_t kWadUnknown60Bytes = 0x30;
 constexpr size_t kWadAsyncCtlOffset = 0x08;  // WadStream's layout
@@ -55,7 +65,6 @@ constexpr size_t kBinkUnknown1a8Offset = 0x1A8;
 constexpr size_t kBinkStopRequestedOffset = 0x1BC;
 constexpr size_t kBinkStreamBytes = 0x1C0;
 constexpr size_t kStreamSlotBytes = 0x14;
-constexpr int kSurroundLanes = 5;         // a surround stream's volume levels
 
 using Hdl = fs::DiskFile*; // a file opened by path (engine/file/disk.h: the system's handle)
 using Result = long; // an HRESULT: 0 or an error (E_INVALIDARG 0x80070057, HRESULT_FROM_WIN32(...))
@@ -106,7 +115,7 @@ struct WadStream {
     [[nodiscard]] uint32_t get_standing() const { return core::at(cur_standing_, status_index_); }
 
     // The fields other code reads and sets.
-    [[nodiscard]] OVERLAPPED* async_ctl() const { return async_ctl_; }
+    [[nodiscard]] StreamReadControl* async_ctl() const { return async_ctl_; }
     void set_unknown5f(bool value) { unknown5f_ = value; }
     void set_stop_requested(bool value) { stop_requested_ = value; }
     [[nodiscard]] bool finished() const { return finished_; }
@@ -115,7 +124,7 @@ struct WadStream {
 private:
     Hdl file_ref_{fs::no_file()}; // +0x00 INVALID_HANDLE_VALUE when closed
     uint32_t unknown04_{0};                   // +0x04
-    OVERLAPPED* async_ctl_{}; // +0x08 (from the ring, 0x004535E0; never set for these on PC)
+    StreamReadControl* async_ctl_{}; // +0x08 (from the ring, 0x004535E0; never set for these on PC)
     bool reading_{};           // +0x0C
     bool read_done_{};         // +0x0D the read finished at once
     std::array<uint8_t, 2> pad0e_{};
@@ -193,7 +202,7 @@ struct BinkStream {
     {}
 
     // The fields other code reads and sets.
-    [[nodiscard]] OVERLAPPED* async_ctl() const { return async_ctl_; }
+    [[nodiscard]] StreamReadControl* async_ctl() const { return async_ctl_; }
     [[nodiscard]] media::MovieHeader* bink() const { return bink_; }
     [[nodiscard]] bool finished() const { return finished_; }
     void set_unknown6b(bool value) { unknown6b_ = value; }
@@ -203,7 +212,7 @@ struct BinkStream {
 private:
     Hdl file_ref_{fs::no_file()}; // +0x00 INVALID_HANDLE_VALUE: none
     uint32_t unknown04_{0};                   // +0x04
-    OVERLAPPED* async_ctl_; // +0x08 (from the ring, 0x004535E0)
+    StreamReadControl* async_ctl_; // +0x08 (from the ring, 0x004535E0)
     int wad_entry_{-1};      // +0x0C the pcm.wad entry open (0x0069CADC), -1: none
     bool silent_{false};     // +0x10 the volume is 0: not updated
     bool is_halted_{false};  // +0x11 the pause state carried out
@@ -293,17 +302,10 @@ StreamSlot& music_slot();   // 0x006EDFF4
 // The thread that services the streams (created by Init).
 // 0x00453100 (the thread's function): until told to stop, every 5 ms (with the streams' lock held) each
 // stream's Update - the music's, then the three streams'.
-unsigned long __stdcall stream_thread(void* unused);
-// 0x004531A0: tell the thread to stop and wait for it.
-void stop_stream_thread();
+
 
 // 0x004535E0: the next of a ring of 256 OVERLAPPED blocks (0x0069CBB8) that no stream uses, zeroed.
-OVERLAPPED* new_overlapped();
-
-// 0x00453670: start-up: the slots emptied, the user soundtracks counted, pcm.wad opened for streaming (kept in
-// 0x0067D7FC), pcm.dat's index of it (checksum, offset, size per entry) loaded and sorted by checksum, and the
-// stream thread started (above normal priority).
-void init_platform();
+StreamReadControl* new_overlapped();
 
 // pcm.wad's index (12 bytes each, sorted by checksum).
 struct WadEntry {
@@ -378,45 +380,6 @@ bool start_preloaded_music();
 bool play_user_track(int soundtrack, int track);
 // The file of track `track` of user soundtrack `soundtrack`: none on PC (INVALID_HANDLE_VALUE).
 Hdl open_user_track(int soundtrack, int track);
-// 0x00453AA0: stop the music (freed now, or asked to stop if it can't go yet).
-void platform_stop_music();
-// 0x00453400: the music's volume (0-100), if music is loaded. 1. (Not SetMusicVolume: music_player.h's front-end call
-// has that name.)
-int platform_set_music_volume(float volume);
-// 0x00453470: keep the music within 5 frames of `seconds` in (cutscenes) - a Bink stream with a Bink open is
-// assumed.
-void sync_music_to_time(float seconds);
-
-// The sound streams.
-// A stream's volume: five channel levels (0-100), or the first two as left and right.
-struct StreamGain {
-    std::array<float, kSurroundLanes> level;
-    int type; // 2: five channels; 0, 1, 3: left and right; others: unchanged
-};
-// 0x00454080: load pcm.wad's entry `checksum` into stream `slot` (free) as a Bink stream played `plays`
-// times (0: once), at `volume` (if given); a preload isn't started (StartPreloadedStream). Two arguments unused.
-bool load_stream(uint32_t checksum, int slot, const StreamGain* volume, int unused4, int unused5, bool preload,
-                 int plays);
-// 0x00454200: load and start stream `checksum` (noted in 0x0069CBAC) in `slot`, played once.
-bool play_stream(uint32_t checksum, int slot, int unused);
-// 0x00454270: start the stream preloaded in `slot` at `volume`: false if there's none.
-bool start_preloaded_stream(int slot, const StreamGain* volume);
-// 0x00453DF0: stream `slot`'s volume: the levels times the sound effects volume / 100; the slot's volume is
-// their mean (left for two). True.
-bool change_stream_loudness(const StreamGain* volume, int slot);
-// 0x00453B30: stop stream `slot` (freed now, or asked to stop if it can't go yet). The second argument is
-// unused.
-void halt_stream(int slot, int unused);
-// 0x00453BD0: stop all three.
-void halt_streams();
-
-// The PC's user soundtracks (none: the count is set to 0 on first use).
-// 0x004542D0: how many.
-int user_soundtrack_count();
-// 0x00454300: soundtrack `index`'s name (wide), null past the count.
-const wchar_t* user_soundtrack_name(int index);
-// 0x00454320: how many tracks soundtrack `index` has, 0 past the count.
-int user_soundtrack_tracks(int index);
 
 // NOT ORIGINAL: pcm.wad's index as a run of its entries.
 [[nodiscard]] std::span<WadEntry> wad_entry_run();

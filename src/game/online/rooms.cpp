@@ -5,7 +5,9 @@
 #include "game/online/buddy_man.h"
 #include "game/online/gamenet_lobby.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -120,7 +122,7 @@ LobbyPlayer* find_player(RoomManager* lobby, const char* nick)
         if (!player) {
             break;
         }
-        if (_stricmp(player->nick_.data(), nick) == 0) {
+        if (text::compare_caseless(player->nick_.data(), nick) == 0) {
             return player;
         }
     }
@@ -487,7 +489,7 @@ void RoomManager::room_keys_callback(const RoomKeys& room_keys)
     (void)peer;
     (void)success;
     (void)room_type;
-    if (count <= 0 || !*keys || _stricmp(*keys, "b_rating") != 0) {
+    if (count <= 0 || !*keys || text::compare_caseless(*keys, "b_rating") != 0) {
         return;
     }
     for (memory::ListNode* node = head_of_scene_list(&lobby->participants_); node; node = get_next_node(node)) {
@@ -495,7 +497,7 @@ void RoomManager::room_keys_callback(const RoomKeys& room_keys)
         if (!player) {
             break;
         }
-        if (_stricmp(player->nick_.data(), nick) == 0) {
+        if (text::compare_caseless(player->nick_.data(), nick) == 0) {
             update_rank(player, *values); // (every player of that nick)
         }
     }
@@ -632,6 +634,7 @@ bool cfunc_fill_lobby_prospective_buddy_list(script::Struct* params, script::Con
 // 0x00542CE0: back into the chosen lobby's group room, if any (peerJoinGroupRoom, join_room_callback).
 bool cfunc_rejoin_lobby(script::Struct* params, script::Context context)
 {
+#if defined(_WIN32) || defined(THUG2_MACOS_GAMESPY)
     (void)params;
     (void)context;
     const Hub* manager = net_game_state().online_hub();
@@ -642,12 +645,16 @@ bool cfunc_rejoin_lobby(script::Struct* params, script::Context context)
     }
     ram_stats()->leave_heap_scope();
     return true;
+#else
+    return false;
+#endif
 }
 
 // 0x00542D30: lobby `index` chosen (no null check: as the original) - its group room, numbers, name and flag kept,
 // the room joined (join_room_callback), the lobby list emptied.
 bool cfunc_choose_lobby(script::Struct* params, script::Context context)
 {
+#if defined(_WIN32) || defined(THUG2_MACOS_GAMESPY)
     (void)context;
     const Hub* manager = net_game_state().online_hub();
     int index = 0;
@@ -664,6 +671,9 @@ bool cfunc_choose_lobby(script::Struct* params, script::Context context)
     lobby->clear_lobbies();
     ram_stats()->leave_heap_scope();
     return true;
+#else
+    return false;
+#endif
 }
 
 // 0x00542EE0: the peer made, the title set (peerSetTitle: the game name for the title and the server list -
@@ -675,27 +685,39 @@ bool cfunc_choose_lobby(script::Struct* params, script::Context context)
 // over those two operands before this was source.)
 bool cfunc_lobby_connect(script::Struct* params, script::Context context)
 {
+#if defined(_WIN32) || defined(THUG2_MACOS_GAMESPY)
     (void)params;
     (void)context;
     Hub* manager = net_game_state().online_hub();
     auto* logic = (&assets::get_main_loop_manager()->logic_tasks()); // (the logic tasks)
-    DWORD thread_id = 0;
-    std::array<BOOL, 3> ping_rooms = {{FALSE, TRUE, FALSE}};
-    std::array<BOOL, 3> cross_ping_rooms = {{FALSE, FALSE, FALSE}};
+    std::array<int, 3> ping_rooms = {{0, 1, 0}};
+    std::array<int, 3> cross_ping_rooms = {{0, 0, 0}};
     ram_stats()->enter_heap_scope(ram_stats()->internet_bottom_up_heap());
     RoomManager* lobby = manager->managers().lobby_service().get();
     lobby->init_peer();
+    if (!lobby->remote()) {
+        ram_stats()->leave_heap_scope();
+        return false;
+    }
     const char* key = net::game_key(); // (given to the SDK: nothing written into data)
     const char* name = net::get_game_name();
     game_spy::peer_set_title(manager->managers().lobby_service()->remote(), name, key, name, key, kPeerGameVersion,
                              kPeerMaxUpdates, 1, ping_rooms.data(), cross_ping_rooms.data());
+#ifdef _WIN32
+    DWORD thread_id = 0;
     HANDLE thread = CreateThread(nullptr, net::kSdkThreadStackBytes, &online::RoomManager::connect_thread,
                                  manager->managers().lobby_service().get(), CREATE_SUSPENDED, &thread_id);
     manager->set_room_id(thread_id);
     ResumeThread(thread);
+#else
+    RoomManager::connect_thread(lobby); // Submits a nonblocking peer connection.
+#endif
     logic->queue_job(manager->managers().lobby_service()->get_think_task().get());
     ram_stats()->leave_heap_scope();
     return true;
+#else
+    return false;
+#endif
 }
 
 } // namespace online

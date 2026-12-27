@@ -36,7 +36,8 @@
 #include <utility>
 #include <vector>
 
-#include <windows.h>
+#include <SDL3/SDL_messagebox.h>
+#include <SDL3/SDL_stdinc.h>
 
 #include <quickjs.h>
 
@@ -1970,11 +1971,11 @@ bool read_game_file(const std::string& name_text, std::string* text);
 bool read_game_ts(const char* filename, std::string* name, std::string* text)
 {
     const size_t length = std::strlen(filename);
-    if (length < 3 || _stricmp(filename + length - 3, ".qb") != 0) {
+    if (length < 3 || SDL_strcasecmp(filename + length - 3, ".qb") != 0) {
         return false;
     }
     *name = std::string(filename, length - 3) + ".ts";
-    if (auto [file, path] = std::exchange(next_version(), {}); !path.empty() && _stricmp(file.c_str(), filename) == 0) {
+    if (auto [file, path] = std::exchange(next_version(), {}); !path.empty() && SDL_strcasecmp(file.c_str(), filename) == 0) {
         *name = path;
         return fs::read_text(path, text) && !text->empty();
     }
@@ -2154,7 +2155,7 @@ bool load_standalone(const char* filename, bool temporary)
     if (!is_on() || !filename) {
         return false;
     }
-    if (std::string check = std::exchange(check_data_next(), {}); !check.empty() && _stricmp(check.c_str(), filename) == 0) {
+    if (std::string check = std::exchange(check_data_next(), {}); !check.empty() && SDL_strcasecmp(check.c_str(), filename) == 0) {
         return false;
     }
     load_text_tables();
@@ -2314,7 +2315,7 @@ bool boot_scripts_qb()
     }
     get_log("ERROR - %s - the game ends (exit code 1)", line.c_str());
     if (config_int("features", "automation", 0) == 0) {
-        MessageBoxA(nullptr, text.c_str(), "THUG2 - scripts", MB_OK | MB_ICONERROR);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "THUG2 - scripts", text.c_str(), nullptr);
     }
     crt::exit_fatal(1);
 }

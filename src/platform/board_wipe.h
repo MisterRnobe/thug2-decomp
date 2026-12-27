@@ -16,7 +16,9 @@
 #include <cstdint>
 #include <optional>
 #include <vector>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include "platform/board_wipe_scene.h"
 
@@ -25,7 +27,9 @@ namespace board_wipe {
 inline constexpr double kMostClosedSeconds = 15.0;
 
 // Wipes can be over `game` from now on (not asked: every call below does nothing, `over` is true).
+#ifdef _WIN32
 void enable(HWND game);
+#endif
 
 // The next load's board: `only`, or any but the last one shown. Painted ahead, on the wipe's thread - a load doesn't
 // wait for it. The last load's wipes are done with. `twice`: the load wipes off its picture too - without `only`, by

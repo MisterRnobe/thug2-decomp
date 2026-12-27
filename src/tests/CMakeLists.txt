@@ -1,6 +1,40 @@
 # The checks (src/tests): offline programs that compare the project's own formats, parsing, formatting and maths
 # with references. Each links only the libraries it checks, and none ever waits on an error dialog (no_error_dialogs.h).
 # Each is built when the libraries it links are (on x64 only the x64-ready ones: THUG2_X64_READY in the root).
+if(APPLE)
+    if(THUG2_GAMESPY_SDK)
+        add_executable(thug2_macos_gamespy_dns_check macos_gamespy_dns_check.c)
+        target_link_libraries(thug2_macos_gamespy_dns_check PRIVATE gamespy_sdk)
+        add_test(NAME macos_gamespy_dns COMMAND thug2_macos_gamespy_dns_check)
+        set_tests_properties(macos_gamespy_dns PROPERTIES TIMEOUT 10)
+    endif()
+    add_executable(thug2_metal_check metal_check.cpp)
+    target_link_libraries(thug2_metal_check PRIVATE thug2_gpu_metal thug2_os_macos)
+    add_test(NAME macos_metal_formats COMMAND thug2_metal_check formats)
+    add_test(NAME macos_metal_frame COMMAND thug2_metal_check frame)
+    set_tests_properties(macos_metal_frame PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+
+    # Exercise the platform adapters directly, including before the full game links.
+    add_executable(thug2_macos_disk_check macos_disk_check.cpp)
+    target_link_libraries(thug2_macos_disk_check PRIVATE thug2_os_macos)
+    add_test(NAME macos_disk COMMAND thug2_macos_disk_check)
+
+    add_executable(thug2_macos_lan_check macos_lan_check.cpp)
+    target_link_libraries(thug2_macos_lan_check PRIVATE thug2_os_macos)
+    target_link_options(thug2_macos_lan_check PRIVATE "LINKER:-dead_strip")
+    add_test(NAME macos_lan_discovery COMMAND thug2_macos_lan_check)
+    add_test(NAME macos_lan_udp COMMAND thug2_macos_lan_check udp)
+    set_tests_properties(macos_lan_discovery macos_lan_udp PROPERTIES TIMEOUT 10)
+    set_tests_properties(macos_lan_udp PROPERTIES SKIP_RETURN_CODE 77)
+
+    add_executable(thug2_macos_transport_check macos_transport_check.cpp)
+    target_link_libraries(thug2_macos_transport_check PRIVATE thug2_os_macos)
+    add_test(NAME macos_transport_address COMMAND thug2_macos_transport_check address)
+    add_test(NAME macos_transport_loopback COMMAND thug2_macos_transport_check loopback)
+    add_test(NAME macos_transport_udp COMMAND thug2_macos_transport_check udp)
+    set_tests_properties(macos_transport_udp PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 5)
+endif()
+
 # NOT ORIGINAL - thug2_format_check.exe: offline checks of the file, save and network format readers / writers
 # (src/tests/format_check.cpp; give it save files or folders: `thug2_format_check <game>/Save`).
 if(TARGET thug2_wire)
@@ -14,6 +48,13 @@ if(TARGET thug2_wire)
         format_check_outbound.cpp
         format_check_text.cpp)
     target_link_libraries(thug2_format_check PRIVATE thug2_wire)
+    if(APPLE)
+        add_test(NAME macos_formats COMMAND thug2_format_check)
+    endif()
+endif()
+
+if(APPLE)
+    return()
 endif()
 
 # NOT ORIGINAL - thug2_netin_check.exe: the received network messages' checks fuzzed offline - every message id through

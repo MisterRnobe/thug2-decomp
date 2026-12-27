@@ -52,6 +52,7 @@ constexpr uint32_t kSharpPageMark = 0x50524853;
 
 struct Page {
     uint32_t width = 0, height = 0;
+    uint32_t hd_scale = 1; // Apple menu page baked by tools/bake-menu-font.swift
     bool sharp = false; // (+0xC is kSharpPageMark)
 };
 

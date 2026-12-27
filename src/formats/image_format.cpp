@@ -2,6 +2,7 @@
 #include "formats/byte_stream.h"
 
 #include <cstdint>
+#include <cstring>
 
 namespace image_format {
 
@@ -96,6 +97,44 @@ bool plan_image(const ImageHeader& header, bool memory, ImagePlan* plan)
     constexpr uint32_t kLevelTexelBytes = kTrueColourBits / 8;
     return plan->palette || !plan->plain ||
            static_cast<uint64_t>(plan->texel_bytes) <= static_cast<uint64_t>(plan->level_texels) * kLevelTexelBytes;
+}
+
+void unswizzle(std::span<uint8_t> out, std::span<const uint8_t> in, uint32_t width, uint32_t height,
+              uint32_t bytes_per_texel)
+{
+    const uint32_t count = width * height;
+    size_t from = 0; // (the next texel in `in`)
+    for (uint32_t i = 0; i < count; ++i) {
+        // The index's bits dealt out to x and y in turn (x first) while each has bits left.
+        auto x_bits = width >> 1;
+        auto y_bits = height >> 1;
+        uint32_t bit = 1;
+        uint32_t x_bit = 1;
+        uint32_t y_bit = 1;
+        uint32_t x = 0;
+        uint32_t y = 0;
+        while ((x_bits != 0U) || (y_bits != 0U)) {
+            if (x_bits != 0U) {
+                x_bits >>= 1;
+                if ((i & bit) != 0U) {
+                    x |= x_bit;
+                }
+                x_bit <<= 1;
+                bit <<= 1;
+            }
+            if (y_bits != 0U) {
+                y_bits >>= 1;
+                if ((i & bit) != 0U) {
+                    y |= y_bit;
+                }
+                y_bit <<= 1;
+                bit <<= 1;
+            }
+        }
+        std::memcpy(out.subspan(((y * width) + x) * bytes_per_texel, bytes_per_texel).data(),
+                    in.subspan(from, bytes_per_texel).data(), bytes_per_texel);
+        from += bytes_per_texel;
+    }
 }
 
 } // namespace image_format

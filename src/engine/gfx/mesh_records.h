@@ -242,6 +242,7 @@ struct MeshData {
     [[nodiscard]] uint8_t* per_vertex_bytes() const { return per_vertex_bytes_; }
     void set_per_vertex_bytes(uint8_t* value) { per_vertex_bytes_ = value; }
     [[nodiscard]] uint8_t* per_vertex_data() const { return per_vertex_data_; }
+    [[nodiscard]] uint32_t bone_influences() const { return unknowna8_; }
     [[nodiscard]] uint32_t unknowna4() const { return unknowna4_; }
     [[nodiscard]] uint32_t position_count() const { return position_count_; }
     void set_position_count(uint32_t value) { position_count_ = value; }
@@ -297,7 +298,7 @@ public:
     std::array<float, 3> color_{}; // +0x80: its colour (doubled when used: 0.5 leaves the passes as they are)
     uint8_t* per_vertex_bytes_{}; // +0x8C: a byte per vertex
     float* transform{};           // +0x90: 16 floats, made on first use
-    uint8_t* per_vertex_data_{};  // +0x94: 0x4C bytes per vertex
+    uint8_t* per_vertex_data_{};  // +0x94: 0x4C per vertex on PC, see compact_skin.h on iPad
     int unknown98{};              // +0x98: its one bone (-1: none)
     int unknown9c_{};             // +0x9C: the frame (0x00786AC4) it was last skinned in
     const InstanceData* unknowna0_{}; // +0xA0: and for which instance (0x007825B8)

@@ -111,7 +111,7 @@ void format_ends_inside_a_conversion();
 
 // The size an integer conversion's length modifier names (0: none given - int).
 constexpr size_t kIntSize = 4;
-constexpr size_t kLongSize = 4; // (32 bits, as on Windows - the game's printf)
+constexpr size_t kLongSize = sizeof(long);
 constexpr size_t kLongLongSize = 8;
 
 constexpr bool is_integer(ArgKind kind) { return kind == ArgKind::kSigned || kind == ArgKind::kUnsigned; }

@@ -1,3 +1,4 @@
+#include "base/core/str.h"
 #include "engine/file/packs.h"
 
 #include <algorithm>
@@ -226,7 +227,7 @@ namespace {
 bool archive_loaded(const char* name)
 {
     return std::ranges::any_of(archives(), [name](const std::unique_ptr<LoadedArchive>& archive) {
-        return archive && _stricmp(archive->name.c_str(), name) == 0;
+        return archive && text::compare_caseless(archive->name.c_str(), name) == 0;
     });
 }
 
@@ -564,7 +565,7 @@ bool unload_pre(const char* name)
 {
     bool unloaded = false;
     for (std::unique_ptr<LoadedArchive>& archive : archives()) {
-        if (archive && _stricmp(archive->name.c_str(), name) == 0) {
+        if (archive && text::compare_caseless(archive->name.c_str(), name) == 0) {
             archive.reset();
             unloaded = true;
         }
@@ -583,7 +584,7 @@ const char* take_next_finished_archive(const char* previous)
         if (found_previous) {
             return archive->name.c_str();
         }
-        if (_stricmp(archive->name.c_str(), previous) == 0) {
+        if (text::compare_caseless(archive->name.c_str(), previous) == 0) {
             found_previous = true;
         }
     }
@@ -594,7 +595,7 @@ const char* take_next_finished_archive(const char* previous)
 bool archive_is_busy(const char* name)
 {
     for (const std::unique_ptr<LoadedArchive>& archive : archives()) {
-        if (!archive || _stricmp(archive->name.c_str(), name) != 0) {
+        if (!archive || text::compare_caseless(archive->name.c_str(), name) != 0) {
             continue;
         }
         if (std::ranges::any_of(archive->files, [](const PackedFile& file) { return file.use_count_ != 0; })) {

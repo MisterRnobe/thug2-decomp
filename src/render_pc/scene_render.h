@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 
 #include "render_pc/mesh_list.h"
 
@@ -23,12 +24,16 @@ struct ScenePass {
     // Not original - (the sky's parts, sky_scenery.h) only the meshes this says yes to drawn; null: all. Original
     // behaviour: all.
     bool (*keep)(const MeshRef* mesh) = nullptr;
+#ifdef THUG2_IOS_LEGACY
+    bool world_geometry{};
+#endif
 };
 
 // 0x004DC700: draw a scene's meshes for viewport `viewport` (a mesh's +0x1B holds a bit per viewport it shows in),
 // changing material only between meshes of different materials; shadows over what was drawn when the scene has them
 // (flag 0x100).
 void draw_scene(SceneRef* scene, ScenePass scene_pass);
+void draw_opaque_shadows(SceneRef* scene, std::span<MeshRef* const> receivers);
 // 0x004DA690 (qsort's comparison of the sorted list's entries): by the depth value sphere_in_view left
 // (0x007CA978), ascending.
 int compare_distances(const void* a, const void* b);

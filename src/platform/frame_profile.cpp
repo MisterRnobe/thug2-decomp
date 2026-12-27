@@ -3,8 +3,12 @@
 #include "platform/frame_profile.h"
 #include "platform/utf8_text.h"
 
+#include <chrono>
+#include <SDL3/SDL_thread.h>
+#ifdef _WIN32
 #include <excpt.h>
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -45,20 +49,19 @@ constexpr double kLeastSeconds = 0.001;  // (a window's length, for its rate)
 
 int64_t ticks_now()
 {
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    return counter.QuadPart;
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-double tick_ms()
-{
-    static const double kMs = [] {
-        LARGE_INTEGER frequency;
-        QueryPerformanceFrequency(&frequency);
-        return kMilliseconds / static_cast<double>(frequency.QuadPart);
-    }();
-    return kMs;
-}
+constexpr double tick_ms() { return 1e-6; }
+
+#ifdef _WIN32
+using ThreadId = DWORD;
+ThreadId current_thread_id() { return GetCurrentThreadId(); }
+#else
+using ThreadId = SDL_ThreadID;
+ThreadId current_thread_id() { return SDL_GetCurrentThreadID(); }
+#endif
 
 // A window's sums: per phase, over drawn loops and over skipped ones.
 struct Window {
@@ -80,7 +83,7 @@ struct State {
     std::atomic<int> count{0};
     std::array<int64_t, kMostSlots> loop_ticks{};
     std::array<double, kMostSlots> loop_extra_ms{};
-    std::atomic<DWORD> main_thread{0};
+    std::atomic<ThreadId> main_thread{0};
     std::atomic<int> current{-1}; // the main thread's innermost phase (the sampler reads it)
     std::atomic<bool> sampling{false}; // past a loading screen's end and its first loops (kSettleLoops)
     uint32_t loops_since_loading = 0;
@@ -120,7 +123,11 @@ LineWriter& line_writer()
 
 void run_line_writer(const std::string& path)
 {
+#ifdef _WIN32
     std::ofstream file(std::filesystem::path(platform::wide(path)), std::ios::out | std::ios::trunc);
+#else
+    std::ofstream file(path, std::ios::out | std::ios::trunc);
+#endif
     LineWriter& writer = line_writer();
     for (;;) {
         std::string chunk;
@@ -490,13 +497,13 @@ std::string main_stack_text(HANDLE thread)
 
 #else
 
-void start_sampler(DWORD /*thread_id*/) { get_log("frame-profile: sampling needs the x64 MSVC build - not started"); }
+void start_sampler(ThreadId /*thread_id*/) { get_log("frame-profile: sampling needs the x64 MSVC build - not started"); }
 
-std::string main_stack_text(HANDLE /*thread*/) { return "- (the stack needs the x64 MSVC build)"; }
+std::string main_stack_text(void* /*thread*/) { return "- (the stack needs the x64 MSVC build)"; }
 
 #endif
 
-bool on_main_thread() { return GetCurrentThreadId() == state().main_thread.load(); }
+bool on_main_thread() { return current_thread_id() == state().main_thread.load(); }
 
 // --- the stall watch (always on, whatever the setting) -------------------------------------------------------------
 // A loop of the main loop that hasn't ended kStallSeconds after the last one did is a stall - the game not responding:
@@ -505,19 +512,24 @@ bool on_main_thread() { return GetCurrentThreadId() == state().main_thread.load(
 // killed. A loading screen's loops are left alone (a level's load does seconds of work in a loop).
 constexpr double kStallSeconds = 1.0;
 constexpr double kStallRepeatSeconds = 10.0;
-constexpr DWORD kStallLookMs = 250;
+constexpr unsigned kStallLookMs = 250;
 
-void watch_main_loop(DWORD thread_id)
+void watch_main_loop(ThreadId thread_id)
 {
+#ifdef _WIN32
     HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, thread_id);
     if (thread == nullptr) {
         return;
     }
+#else
+    (void)thread_id;
+    void* thread = nullptr;
+#endif
     State& st = state();
     int64_t stalled_at = 0; // (the beat a stall was logged after: 0, none)
     double next_report = 0.0;
     for (;;) {
-        Sleep(kStallLookMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(kStallLookMs));
         const int64_t beat = st.beat.load();
         if (beat == 0) {
             continue;
@@ -631,13 +643,13 @@ void loop_begin()
     if (!st.watch_started) { // (the stall watch: whatever the setting)
         st.watch_started = true;
         st.beat.store(ticks_now());
-        std::thread(watch_main_loop, GetCurrentThreadId()).detach();
+        std::thread(watch_main_loop, current_thread_id()).detach();
     }
     if (!on()) {
         return;
     }
     if (st.main_thread.load() == 0) {
-        st.main_thread.store(GetCurrentThreadId());
+        st.main_thread.store(current_thread_id());
         st.last_end = ticks_now();
         st.last_drawn_end = st.last_end;
         st.window.start = st.last_end;
@@ -665,7 +677,7 @@ void flush()
                 break;
             }
         }
-        Sleep(10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 

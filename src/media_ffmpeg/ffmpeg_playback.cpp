@@ -349,6 +349,17 @@ bool Playback::program_stream_header(const AVStream& video)
     return count != 0 && api_->seek_frame(format_, -1, 0, AVSEEK_FLAG_BYTE) >= 0;
 }
 
+void Playback::load_voice(uint32_t key)
+{
+    if (!sound_ || !frame_rate_ || !frame_rate_div_) return;
+    sound_->load_voice(key);
+    if (sound_->has_voice()) {
+        // Leave time for the audio tail. BinkStream stops on reaching the last one-based frame.
+        const double ticks = (sound_->voice_seconds() + 0.20) * frame_rate_ / frame_rate_div_;
+        if (ticks < UINT32_MAX - 3) frames = std::max(frames, static_cast<uint32_t>(ticks) + 3);
+    }
+}
+
 void Playback::open_sound(audio::SoundOutput* output)
 {
     const std::span<AVStream*> streams(format_->streams, format_->nb_streams);
@@ -418,6 +429,12 @@ void Playback::decode(AVPacket* packet)
 
 void Playback::read_through(uint32_t index)
 {
+    if (sound_ && sound_->has_voice() && !video_on_) {
+        if (next_packet_ > index + 1) rewind();
+        if (sound_on_) sound_->queue_voice();
+        next_packet_ = index + 1;
+        return;
+    }
     if (next_packet_ == index + 1 && (!video_on_ || (have_frame_ && decoded_ == index))) {
         return; // (this frame's already read)
     }

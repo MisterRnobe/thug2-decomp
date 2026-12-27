@@ -15,6 +15,8 @@ GpuContext*& installed()
 
 } // namespace
 
+bool has_gpu_context() { return installed() != nullptr; }
+
 GpuContext& gpu_context() { return *installed(); }
 
 void install_gpu_context(GpuContext& context) { installed() = &context; }

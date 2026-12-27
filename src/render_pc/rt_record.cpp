@@ -3192,7 +3192,7 @@ bool light_volume_mesh(const MeshRef* mesh)
     rt::VolumeLook look{.first_pass_blend = rt::kBlendShowsAlpha,
                         .moving_texture = false,
                         .brightest = colours.known ? colours.brightest : uint8_t{0},
-                        .least_alpha = colours.known ? colours.least_alpha : UINT8_MAX,
+                        .least_alpha = colours.known ? colours.least_alpha : uint8_t{UINT8_MAX},
                         .most_alpha = colours.most_alpha,
                         .least_texel_luma = 1.0F};
     // (its texture's dimmest texel, read once a texture - only for meshes that pass the vertices' facts)

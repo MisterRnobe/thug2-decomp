@@ -22,6 +22,9 @@
 #include "render_pc/pc_billboards.h"
 #include "render_pc/pc_lights.h"
 #include "engine/gfx/render_camera.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/mobile_range.h"
+#endif
 #include "render_pc/render_state.h"
 #include "render_pc/scene_render.h"
 #include "base/maths/mat4.h"
@@ -540,6 +543,16 @@ void draw_instance_batch(BatchPass batch_pass)
             if (instance->bones() && bones_on_device(instance->scene()) == 0 && radius < kSkinnedMinRadius) {
                 radius = kSkinnedMinRadius; // (a skinned model's sphere at least this big)
             }
+#ifdef THUG2_IOS_LEGACY
+            if (mobile_range::metres && !(flags & kRenderFlagUnculled)) {
+                // Expand around the origin so rotation of an offset sphere cannot hide a nearby object.
+                const auto& c = instance->scene()->centre();
+                const float extent = radius + std::abs(c[0]) + std::abs(c[1]) + std::abs(c[2]);
+                if (mobile_range::outside(renderer().render_camera().position, {position.x, position.y, position.z}, extent)) {
+                    continue;
+                }
+            }
+#endif
             const maths::Vec4 sphere = sphere_of(instance->scene()->centre(), instance->scene()->radius());
             if (!sphere_occluded(&sphere, {.radius = radius, .weight = 1})) {
                 visible.push_back(instance);

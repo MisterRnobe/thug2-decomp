@@ -1,3 +1,8 @@
+#include "platform/ipad_sim.h"
+#include "platform/ipad_algorithm_audit.h"
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The script interpreter: CScript::tick_frame and the statements it runs (group B of the CScript batch; see
 // cscript.h for the class and docs/script-runtime.md for the scheduling notes).
 //
@@ -755,6 +760,12 @@ void QbScript::run_loop_exit(Tokens& pc)
 // 0x004750B0 (see the top of the file)
 ScriptOutcome QbScript::tick_frame()
 {
+#ifdef IPAD_ALGORITHM_AUDIT
+    ipad_audit::add(ipad_audit::qbEntries);
+#endif
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::scripts);
+#endif
     flag_bits_ &= ~kScriptRunWaitUpdated;
     // NOT ORIGINAL - a script another player started runs on his behalf: what it calls, spawns or launches is his
     // too, and the commands it may not run are refused (net_origin.h).
@@ -763,8 +774,14 @@ ScriptOutcome QbScript::tick_frame()
     // script's place, written back after each token or statement and before anything is called; what is called may
     // move it (a script called or returned to, a Goto, an interrupt, a block of code made or freed): the cursor then
     // follows it - a look-up per script taken up, not per token.
-    Tokens pc = tokens_at(pc_);
-    uint32_t blocks_seen = code_blocks_generation();
+#ifdef THUG2_IOS_LEGACY
+    // A waiting script can yield without reading any bytecode.
+    const bool defer = ipad_sim::enabled && suspend_reason_ != BlockReason::kNothing;
+#else
+    constexpr bool defer = false;
+#endif
+    Tokens pc = defer ? Tokens{} : tokens_at(pc_);
+    uint32_t blocks_seen = defer ? 0 : code_blocks_generation();
     // (NOT ORIGINAL, log only: a script that runs this many steps in one Update never yields - a loop whose wait
     // ends at once, e.g. `while { Obj_WaitAnimFinished }` with no animation playing: the game hangs here, as the
     // original does. Logged once per script, with its name and its object's id, before the hang.)
@@ -816,6 +833,9 @@ ScriptOutcome QbScript::tick_frame()
         if ((flag_bits_ & kScriptRunWaitUpdated) == 0) {
             update_wait();
         }
+#ifdef IPAD_ALGORITHM_AUDIT
+        if (steps == 1 && suspend_reason_ != BlockReason::kNothing) ipad_audit::add(ipad_audit::qbEarlyWait);
+#endif
         if (suspend_reason_ != BlockReason::kNothing) {
             flag_bits_ = static_cast<uint8_t>((flag_bits_ & ~kScriptRunInterrupted) | kScriptRunWaitUpdated);
             current_script_var() = nullptr;
@@ -827,6 +847,9 @@ ScriptOutcome QbScript::tick_frame()
             pc = tokens_at(pc_);
             blocks_seen = code_blocks_generation();
         }
+#ifdef IPAD_ALGORITHM_AUDIT
+        ipad_audit::add(ipad_audit::qbStatements);
+#endif
         check::note_statement(this, pc.position()); // NOT ORIGINAL (script_check.h: coverage)
         switch (as_token(*pc)) {
         case QbToken::kEndOfLine: // end of line

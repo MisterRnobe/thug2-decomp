@@ -1,9 +1,19 @@
+#ifdef IPAD_ISOLATE
+#include "platform/isolate.h"
+#endif
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The main loop (frame_loop::Hub), with PartyMod's per-level letterbox built in.
 // (The letterbox per level contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md)
 
 #include "engine/sys/mlp.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
+#include <SDL3/SDL_timer.h>
+#include <thread>
 
 #include <algorithm>
 #include <cstdint>
@@ -57,7 +67,7 @@ uint32_t& frames_run()
 
 namespace {
 constexpr uint32_t kScreenSaverResetFrames = 200; // the screen-saver timeout is set again this often
-constexpr DWORD kInactiveSleepMilliseconds = 100;
+constexpr uint32_t kInactiveSleepMilliseconds = 100;
 constexpr uint64_t kFarBehindFrames = 20;         // a frame this many frames late counts from the next one
 
 // Set for a frame that isn't drawn (running late, the window inactive, the device just reset): the scene isn't
@@ -93,7 +103,7 @@ int& skipped_total() { return mlp_state().skipped_total_; }
 // NOT ORIGINAL - [debug] load_test=N (N > 0): the loop stalled for kLoadTestMilliseconds every Nth loop, after its
 // frame - the next steps start late and aren't drawn, as on a machine that can't keep up. The simulation must come out
 // the same as without (docs/design/simulation-rate.md "Determinism under load"; tools/game/sim_check.ts --load).
-constexpr DWORD kLoadTestMilliseconds = 30;
+constexpr uint32_t kLoadTestMilliseconds = 30;
 
 void load_test_stall()
 {
@@ -101,7 +111,7 @@ void load_test_stall()
     const int kEvery = std::max(0, every_setting.get());
     static uint32_t loops = 0;
     if (kEvery > 0 && ++loops % static_cast<uint32_t>(kEvery) == 0) {
-        Sleep(kLoadTestMilliseconds);
+        SDL_Delay(kLoadTestMilliseconds);
     }
 }
 
@@ -133,27 +143,34 @@ void sleep_until_near(uint64_t due, uint64_t now, int64_t frequency)
 {
     constexpr int64_t kSpinMicroseconds = 2000; // (the timer wakes within a few hundred microseconds of its time)
     constexpr int64_t kMicrosecondsPerSecond = 1000000;
-    constexpr int64_t kTicksPer100ns = 10; // (a waitable timer's relative time: 100 ns units, negative)
-    static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    if (timer == nullptr || due <= now) {
+    if (due <= now) {
         return;
     }
+#ifdef _WIN32
+    constexpr int64_t kTicksPer100ns = 10; // (a waitable timer's relative time: 100 ns units, negative)
+    static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (timer == nullptr) {
+        return;
+    }
+#endif
     const auto left = static_cast<int64_t>((due - now) * kMicrosecondsPerSecond / static_cast<uint64_t>(frequency));
     if (left <= kSpinMicroseconds) {
         return;
     }
+#ifdef _WIN32
     LARGE_INTEGER wait;
     wait.QuadPart = -(left - kSpinMicroseconds) * kTicksPer100ns;
     if (SetWaitableTimer(timer, &wait, 0, nullptr, nullptr, FALSE) != 0) {
         WaitForSingleObject(timer, INFINITE);
     }
+#else
+    SDL_DelayNS(static_cast<uint64_t>(left - kSpinMicroseconds) * 1000);
+#endif
 }
 
 uint64_t counter_now()
 {
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    return static_cast<uint64_t>(counter.QuadPart);
+    return SDL_GetPerformanceCounter();
 }
 
 // NOT ORIGINAL - [Graphics] max_fps (engine/sys/frame_pacing.h): the render-only frames after a tick's frame, until the
@@ -276,7 +293,7 @@ void draw_extra_frames(uint64_t tick_time, uint64_t tick_length, int64_t frequen
         if (now < due) {
             sleep_until_near(due, now, frequency);
             while ((now = counter_now()) < due) {
-                Sleep(0);
+                std::this_thread::yield();
             }
         }
         if (!can_draw_extra()) {
@@ -447,15 +464,14 @@ void Hub::get_main_loop()
 
     const uint8_t done_on_entry = is_finished_;
     // The screen saver's timeout is set again every 201 frames, which restarts its idle time.
+#ifdef _WIN32
     UINT screen_saver_timeout = 0;
     SystemParametersInfoA(SPI_GETSCREENSAVETIMEOUT, 0, &screen_saver_timeout, 0);
     uint32_t frames_since_screen_saver = 0;
-    LARGE_INTEGER frequency;
-    QueryPerformanceFrequency(&frequency);
-    const uint64_t frame_ticks = static_cast<uint64_t>(frequency.QuadPart) / 60; // (an unsigned division)
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    auto frame_start = static_cast<uint64_t>(counter.QuadPart);
+#endif
+    const auto frequency = static_cast<int64_t>(SDL_GetPerformanceFrequency());
+    const uint64_t frame_ticks = static_cast<uint64_t>(frequency) / 60; // (an unsigned division)
+    auto frame_start = counter_now();
     is_finished_ = 0U;
     latency_probe::start(); // (not original: [debug] latency_probe - once SDL's events are set up)
     for (bool repeat = true; repeat; repeat = (is_finished_ == 0U)) {
@@ -466,10 +482,12 @@ void Hub::get_main_loop()
         }
         frame_profile::loop_begin(); // (not original: [debug] frame_profile - platform/frame_profile.h)
         std::optional<frame_profile::Scope> events_phase(std::in_place, "events");
+#ifdef _WIN32
         if ((screen_saver_timeout != 0U) && frames_since_screen_saver++ >= kScreenSaverResetFrames) {
             SystemParametersInfoA(SPI_SETSCREENSAVETIMEOUT, screen_saver_timeout, nullptr, 0);
             frames_since_screen_saver = 0;
         }
+#endif
         // Not original - the level's first frames under the loading screen (engine/gfx/level_cover.h): the simulation
         // held until the level is shown - the loop held as the demo viewer's pause holds it (no clock, no input read for
         // the game, no task), its frame drawn as a render-only frame. Original behaviour: the level's first frames step
@@ -479,6 +497,13 @@ void Hub::get_main_loop()
         // Not original - the extensions' pace for this loop (engine/ext/extension.h LoopPace; the demo viewer: paused,
         // slow motion, seeking). Original behaviour: every loop a logic frame at the frame's time, drawn unless late.
         ext::LoopPace pace = ext::loop_pace(covered);
+#ifdef IPAD_ISOLATE
+        // The route callback runs inside logic, so next phase = previous + 1.
+        island::simulation=island::mode=='A' && island::route && island::phase+1>=island::warm && island::phase+1<island::length;
+        if (island::simulation) pace.flat_out=pace.skip_draw=true;
+        const auto isolateStart=SDL_GetTicksNS();
+#endif
+
         // Not original - (round FASTBOOT2) while the start-up's animation is over the window nobody sees the game's
         // frames: its scripts' waits of so many frames, until the first menu, run as fast as the frames do (12 frames
         // of nothing but the wait). Original behaviour: 60 a second from the first.
@@ -504,7 +529,7 @@ void Hub::get_main_loop()
             if (!text_entry()) {
                 // Inactive: idle until the window is active again (nothing else runs meanwhile).
                 for (bool again = true; again; again = !sys::app_active()) {
-                    Sleep(kInactiveSleepMilliseconds);
+                    SDL_Delay(kInactiveSleepMilliseconds);
                     os_layer::process_window_events();
                 }
                 continue;
@@ -521,25 +546,28 @@ void Hub::get_main_loop()
 
         events_phase.reset();
         // Wait for the frame's time (60 a second). Not original: not while an extension runs flat out (pace.flat_out).
-        QueryPerformanceCounter(&counter);
-        auto now = static_cast<uint64_t>(counter.QuadPart);
+        auto now = counter_now();
         if (!pace.flat_out) {
             const frame_profile::Scope pace_phase("pace");
+#ifdef IPAD_TICK_PROFILE
+            const ipad_tick::Scope pacingTimer(ipad_tick::pacing);
+#endif
             // Not original - most of a long wait slept (sleep_until_near): the loop below then spins only the last
             // moments, so the frame starts when it did, without a core held busy the whole time.
             // Original behaviour: Sleep(0) until the frame's time.
-            sleep_until_near(frame_start + frame_ticks, now, frequency.QuadPart);
-            QueryPerformanceCounter(&counter);
-            now = static_cast<uint64_t>(counter.QuadPart);
+            sleep_until_near(frame_start + frame_ticks, now, frequency);
+            now = counter_now();
             while (now < frame_start + frame_ticks) {
-                Sleep(0);
-                QueryPerformanceCounter(&counter);
-                now = static_cast<uint64_t>(counter.QuadPart);
+                std::this_thread::yield();
+                now = counter_now();
             }
         }
         uint64_t elapsed = now - frame_start;
         // far behind (a pause): start counting again from one frame ago (not original: go_on_from_now asked for that too)
         if (std::exchange(mlp_state().from_now_, false) || elapsed > frame_ticks * kFarBehindFrames) {
+#ifdef IPAD_TICK_HALVES
+            ++ipad_tick::schedule.resets;
+#endif
             frame_start = now - frame_ticks;
             elapsed = frame_ticks;
         }
@@ -551,7 +579,19 @@ void Hub::get_main_loop()
         // Original behaviour: a late frame isn't drawn.
         const bool active = sys::app_active();
         bool late_skip = false; // (not original: max_fps's render-only frames still follow a tick skipped as late)
-        if ((skipped_in_a_row() >= 4 || elapsed < frame_ticks + (frame_ticks >> 1) || ext::keeps_every_frame() ||
+        const auto normal_limit = frame_ticks + (frame_ticks >> 1);
+        auto skip_limit = normal_limit;
+#ifdef IPAD_TICK_HALVES
+        // Change only the draw decision. Keep the 60 Hz deadlines and all logic ticks.
+        if (IPAD_TICK_HALVES == 4 && !hold && !pace.skip_draw)
+            skip_limit = 2 * frame_ticks;
+        auto& schedule = ipad_tick::schedule;
+        schedule.lagUs = elapsed > frame_ticks ? unsigned((elapsed-frame_ticks)*1000000ULL/frequency) : 0;
+        if (active && !hold && !pace.flat_out && !pace.skip_draw && skipped_in_a_row()<4 &&
+            elapsed >= normal_limit && elapsed < 2 * frame_ticks && !ext::keeps_every_frame())
+            ++schedule.window;
+#endif
+        if ((skipped_in_a_row() >= 4 || elapsed < skip_limit || ext::keeps_every_frame() ||
              pace.flat_out) &&
             active) {
             skipped_in_a_row() = 0;
@@ -608,6 +648,9 @@ void Hub::get_main_loop()
             }
             {
                 const frame_profile::Scope phase("system");
+#ifdef IPAD_TICK_PROFILE
+                const ipad_tick::Scope timer(ipad_tick::systemTasks);
+#endif
                 run_tasks(system_tasks_, profiling_ != 0);
             }
             // Not original - THUGPRO's own CAS parts from the user's install, once the CAS lists are loaded (TP-R10; after
@@ -615,6 +658,9 @@ void Hub::get_main_loop()
             objects::thugpro_cas::load_once();
             latency_probe::note_step(blend.tick); // (not original: [debug] latency_probe - the ports were read above)
             const frame_profile::Scope phase("logic");
+#ifdef IPAD_TICK_PROFILE
+            const ipad_tick::Scope timer(ipad_tick::logic);
+#endif
             run_tasks(logic_tasks_, profiling_ != 0);
         } else {
             ext::held_frame();
@@ -622,6 +668,9 @@ void Hub::get_main_loop()
         latency_marker(render::GpuContext::LatencyMarker::kSimulationEnd); // (not original - latency_marker)
         {
             const frame_profile::Scope phase("render");
+#ifdef IPAD_TICK_PROFILE
+            const ipad_tick::Scope timer(drawn ? ipad_tick::drawn : ipad_tick::skipped);
+#endif
             if (!render::engine_parts().suppress_draw()) {
                 latency_marker(render::GpuContext::LatencyMarker::kRenderSubmitStart); // (not original)
                 begin_scene();
@@ -631,15 +680,23 @@ void Hub::get_main_loop()
             // (round EQUAL: shown_alpha - a steady delay behind the clock while the device is slower than the ticks)
             blend.alpha =
                 blend.on ? frame_pacing::shown_alpha(counter_now(), tick_time, frame_ticks, &shown_delay()) : 1.0F;
-            render_frame_letterboxed();
-            after_render();
+#ifdef IPAD_ISOLATE
+            if (!island::simulation)
+#endif
+            {
+                render_frame_letterboxed();
+                after_render();
+            }
         }
         // Not original - the extensions (engine/ext/extension.h; the screenshot key: the frame read just before it's
         // presented).
         // Original behaviour: the scene is ended and presented.
         {
             const frame_profile::Scope phase("before_present"); // (not original: [debug] frame_profile)
-            ext::before_present(!render::engine_parts().suppress_draw());
+#ifdef IPAD_ISOLATE
+            if (!island::simulation)
+#endif
+                ext::before_present(!render::engine_parts().suppress_draw());
         }
         if (!render::engine_parts().suppress_draw()) {
             const frame_profile::Scope phase("present");
@@ -653,8 +710,7 @@ void Hub::get_main_loop()
         // and taken.
         // Original behaviour: the next frame is due a frame after this one was (late ones skip drawing).
         if (ext::keeps_every_frame()) {
-            QueryPerformanceCounter(&counter);
-            frame_start = static_cast<uint64_t>(counter.QuadPart);
+            frame_start = counter_now();
         }
         if (!hold) {
             frame_clock::update_frame_length();
@@ -663,10 +719,25 @@ void Hub::get_main_loop()
         // (round PERF4) after a tick skipped as late too: with a device slower than the ticks most ticks are late, and
         // their frames are these (frame_pacing.h frame_fits).
         if (blend.on && (drawn || late_skip) && is_finished_ == 0U) {
-            draw_extra_frames(tick_time, frame_ticks, frequency.QuadPart);
+            draw_extra_frames(tick_time, frame_ticks, frequency);
         }
         profiling_ = 0;
         frame_profile::loop_end(drawn, render::engine_parts().loading_screen_up());
+#ifdef IPAD_ISOLATE
+        if (island::arch::ready && drawn && !hold && sys::app_active()) {
+            island::measure([] { draw_render_only(frame_blend::frame(),nullptr); });
+            frame_start=counter_now();
+        }
+        if (!hold && island::route && sys::app_active()) {
+            island::tickDone(isolateStart,SDL_GetTicksNS(),drawn);
+            static unsigned captured{};
+            if (island::graphics() && drawn && island::phase>=120 && captured!=island::leg+1 && can_draw_extra()) {
+                captured=island::leg+1;
+                island::measure([] { draw_render_only(frame_blend::frame(),nullptr); });
+                frame_start=counter_now();
+            }
+        }
+#endif
         load_test_stall(); // (not original: [debug] load_test)
     }
     latency_probe::stop(); // (not original: [debug] latency_probe's thread ends with the loop)

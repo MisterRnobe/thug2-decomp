@@ -1,8 +1,11 @@
 // NOT ORIGINAL - the loading console's lines (see loading_console.h); the panel is drawn by the graphics backend.
 
+#include "base/core/str.h"
 #include "engine/gfx/loading_console.h"
 
-#include <windows.h>
+#include <chrono>
+#include <mutex>
+#include <shared_mutex>
 
 #include <algorithm>
 #include <atomic>
@@ -60,13 +63,13 @@ bool interesting_command(const char* name)
         return false;
     }
     for (const char* prefix : {"Load", "Create", "Parse", "Init", "Preload", "Spawn"}) {
-        if (_strnicmp(name, prefix, std::strlen(prefix)) == 0) {
+        if (text::starts_with_caseless(name, prefix)) {
             return true;
         }
     }
     // (Add* is mostly AddParams / AddFlag-style bookkeeping: only the loading ones)
     return std::ranges::any_of(std::array{"AddScene", "AddCollision", "AddSoundBanks", "AddMusicTrack", "AddStream"},
-                               [&](const char* exact) { return _stricmp(name, exact) == 0; });
+                               [&](const char* exact) { return text::compare_caseless(name, exact) == 0; });
 }
 
 bool interesting_log_line(const char* line)
@@ -91,7 +94,7 @@ void Ring::append_one(const char* text, double time)
         }
     }
     Seg& line = core::at(lines, count % kRingLines);
-    strncpy_s(line.text.data(), line.text.size(), text, _TRUNCATE);
+    text::copy_cut(line.text, text);
     line.time = time;
     line.repeat = 1;
     ++count;
@@ -122,7 +125,7 @@ namespace {
 // NOT ORIGINAL grouping - loading_console.cpp's state (were globals). Made on first use, never destroyed
 // (loading_console_state()).
 struct LoadingConsoleState {
-    SRWLOCK lock_ = SRWLOCK_INIT; // the ring and the activity time
+    std::shared_mutex lock_; // the ring and the activity time
     Ring ring_{};
     std::atomic<bool> active_{false};
     double start_ = 0.0; // when the load began (Now())
@@ -143,10 +146,9 @@ LoadingConsoleState& loading_console_state()
 void add_line(const char* text)
 {
     const double now = get_now();
-    AcquireSRWLockExclusive(&loading_console_state().lock_);
+    std::unique_lock lock(loading_console_state().lock_);
     loading_console_state().ring_.append_one(text, now - loading_console_state().start_);
     loading_console_state().last_activity_ = now;
-    ReleaseSRWLockExclusive(&loading_console_state().lock_);
 }
 
 
@@ -174,24 +176,16 @@ void install_panel(const PanelHooks& hooks) { panel_hooks() = hooks; }
 
 double get_now()
 {
-    static const double kFrequency = [] {
-        LARGE_INTEGER frequency;
-        QueryPerformanceFrequency(&frequency);
-        return static_cast<double>(frequency.QuadPart);
-    }();
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    return static_cast<double>(counter.QuadPart) / kFrequency;
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 Snapshot take_snapshot(size_t line_count)
 {
     Snapshot shot;
-    AcquireSRWLockShared(&loading_console_state().lock_);
+    std::shared_lock lock(loading_console_state().lock_);
     shot.lines = loading_console_state().ring_.final_one(line_count);
     shot.started = loading_console_state().start_;
     shot.last_activity = loading_console_state().last_activity_;
-    ReleaseSRWLockShared(&loading_console_state().lock_);
     return shot;
 }
 
@@ -215,11 +209,11 @@ void screen_shown(bool freeze, bool blank)
     if (!loading_console_state().active_ || loading_console_state().hidden_) {
         loading_console_state().hidden_ = false;
         const double now = get_now();
-        AcquireSRWLockExclusive(&loading_console_state().lock_);
+        std::unique_lock lock(loading_console_state().lock_);
         loading_console_state().ring_.set_count(0);
         loading_console_state().start_ = now;
         loading_console_state().last_activity_ = now;
-        ReleaseSRWLockExclusive(&loading_console_state().lock_);
+        lock.unlock();
         panel_hooks().restart_layout();
         set_log_listener(&on_log_line);
         loading_console_state().active_ = true;
@@ -323,15 +317,15 @@ void note_log_line(const char* line)
         return;
     }
     std::array<char, kLineWidth> text{};
-    strncpy_s(text.data(), text.size(), line, _TRUNCATE);
+    text::copy_cut(text, line);
     // (a log line can come from any thread, also while a crash is being logged: never wait for the lock)
     const double now = get_now();
-    if (TryAcquireSRWLockExclusive(&loading_console_state().lock_) == FALSE) {
+    std::unique_lock lock(loading_console_state().lock_, std::try_to_lock);
+    if (!lock.owns_lock()) {
         return;
     }
     loading_console_state().ring_.append_one(text.data(), now - loading_console_state().start_);
     loading_console_state().last_activity_ = now;
-    ReleaseSRWLockExclusive(&loading_console_state().lock_);
 }
 
 } // namespace gfx::loading_console

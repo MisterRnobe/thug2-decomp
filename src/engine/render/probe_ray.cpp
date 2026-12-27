@@ -1,3 +1,7 @@
+#include "platform/ipad_algorithm_audit.h"
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The collision feeler. See probe_ray.h.
 
 #include "base/maths/x87.h"
@@ -104,6 +108,9 @@ void ProbeRay::callback_relay(CollisionHit* hit)
 // 0x004172F0
 int ProbeRay::get_hit_shape(bool movables, bool farthest)
 {
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::rays);
+#endif
     const maths::Seg line = line_;
     hit_.callback_data_ = this;
     hit_.hit = false;
@@ -114,6 +121,12 @@ int ProbeRay::get_hit_shape(bool movables, bool farthest)
     HitMeshCache* cache = hit_cache_ ? hit_cache_ : collision_state().current_cache();
     entity_.get_release();
     entity_key_ = 0;
+#ifdef IPAD_ALGORITHM_AUDIT
+    ipad_audit::add(ipad_audit::rayQueries);
+    ipad_audit::add(ipad_audit::withCache, cache != nullptr);
+    ipad_audit::add(ipad_audit::withMovables, movables);
+    ipad_audit::add(ipad_audit::withCallback, callback != nullptr);
+#endif
     const bool hit_static = farthest ? collide_with_statics_farthest(&line, &hit_, callback, cache)
                                      : collide_with_statics(&line, &hit_, callback, cache);
     if (movables) {
@@ -127,6 +140,9 @@ int ProbeRay::get_hit_shape(bool movables, bool farthest)
     contact_pos_ = hit_.point;
     surface_dir_ = hit_.normal;
     const int result = hit_static || entity_ ? 1 : 0;
+#ifdef IPAD_ALGORITHM_AUDIT
+    ipad_audit::add(ipad_audit::rayHits, result);
+#endif
     // NOT ORIGINAL: [features] debug_collision logs what was hit (src/game/rider/debug_collision.h, the observer).
     if (FeelerQueryObserver observer = feeler_query_observer()) {
         observer(this, {.hit = result, .caller = code_address_value(THUG2_RETURN_ADDRESS())});

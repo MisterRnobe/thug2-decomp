@@ -6,8 +6,7 @@
 #include "render_pc/loading_dialog_panel.h"
 #include "render_pc/loading_screen.h"
 
-#include <windows.h>
-#include <mmsystem.h>
+#include "render_pc/loading_timer.h"
 
 #include <algorithm>
 #include <atomic>
@@ -63,13 +62,11 @@ constexpr uint32_t kRightStalledColour = 0xFFFF9A2EU;
 constexpr uint32_t kRightColour = 0xFFA0A0A0U;
 constexpr float kHalf = 0.5F;
 constexpr int kTimerPeriodMilliseconds = 100;
-constexpr int kTimerResolutionMilliseconds = 10;
 constexpr int kColourWriteAll = 0xF;
 
 namespace {
 
 // The loading screen's lock (0x007052AC: a mutex, held while it draws) and its state.
-HANDLE screen_mutex() { return render::screen_2d().screen_mutex(); }
 
 bool load_screen_shown() { return render::engine_parts().loading_screen_up(); } // the main loop draws nothing then
 
@@ -301,7 +298,7 @@ void get_layout(double now)
 // NOT ORIGINAL grouping - the console's timer, the draws since it started and whether the screen is blank (the
 // original's globals). Made on first use, never destroyed (console_timer()).
 struct ConsoleTimer {
-    UINT timer_ = 0;
+    uint32_t timer_ = 0;
     std::atomic<bool> timer_draws_{false}; // the screen shown wasn't frozen
     std::atomic<bool> blank_{false};
 };
@@ -312,9 +309,12 @@ ConsoleTimer& console_timer()
     return state.get();
 }
 
-void CALLBACK screen_tick(UINT /*unused*/, UINT /*unused*/, DWORD_PTR /*unused*/, DWORD_PTR /*unused*/,
-                          DWORD_PTR /*unused*/)
+void screen_tick(uint32_t id)
 {
+    std::lock_guard lock(render::screen_2d().screen_mutex());
+    if (console_timer().timer_ != id) {
+        return;
+    }
     // Only while the loading bar's own timer isn't running (it draws the panel then), a loading screen is up, it
     // isn't a frozen frame, and no movie is shown. (The editor mode's loading dialog draws in its place:
     // loading_dialog_panel.h.)
@@ -326,7 +326,6 @@ void CALLBACK screen_tick(UINT /*unused*/, UINT /*unused*/, DWORD_PTR /*unused*/
     if (!blank && !screen_picture()) {
         return;
     }
-    WaitForSingleObject(screen_mutex(), INFINITE);
     render::Gpu& device = render::gpu();
     if (render::device_made() && load_screen_shown() && render::renderer().loading_bar_timer() == 0 && live_now()) {
         device.begin_scene();
@@ -340,7 +339,6 @@ void CALLBACK screen_tick(UINT /*unused*/, UINT /*unused*/, DWORD_PTR /*unused*/
         device.end_scene();
         device.present();
     }
-    ReleaseMutex(screen_mutex());
 }
 
 // The hooks' ends (loading_console.cpp calls them where the console's own code did this).
@@ -355,18 +353,20 @@ void restart_panel_layout() { console_vertices().laid_out_ = -1.0; }
 
 void start_panel(bool freeze, bool blank)
 {
+    std::lock_guard lock(render::screen_2d().screen_mutex());
     console_timer().blank_ = blank;
     console_timer().timer_draws_ = !freeze;
     if (!freeze && (console_timer().timer_ == 0U)) {
-        console_timer().timer_ = timeSetEvent(kTimerPeriodMilliseconds, kTimerResolutionMilliseconds, &screen_tick, 0, TIME_PERIODIC);
+        console_timer().timer_ = render::start_loading_timer<screen_tick>(kTimerPeriodMilliseconds);
     }
 }
 
 void stop_panel()
 {
+    std::lock_guard lock(render::screen_2d().screen_mutex());
     console_timer().timer_draws_ = false;
     if (console_timer().timer_ != 0U) {
-        timeKillEvent(console_timer().timer_);
+        SDL_RemoveTimer(console_timer().timer_);
         console_timer().timer_ = 0;
     }
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <windows.h>
+
 
 #include <array>
 #include <cstddef>
@@ -45,7 +45,7 @@ constexpr int kBindItemRight = 23;
 // A port's controls (0x130 bytes, 0x007D6770 + 0x130 * port; -1 = none). init_input sets them all to -1.
 struct PortControls {
     std::array<int32_t, kBindings> keys;    // +0x00 the keyboard's key (DIK code) for each action: registry "k<port>_<n>"
-    GUID joystick;              // +0x60 the joystick playing as this port: registry "pad<port>"
+    std::array<uint8_t, 16> joystick;              // +0x60 the joystick playing as this port: registry "pad<port>"
     std::array<int32_t, kBindings> gamepad; // +0x70 the joystick's control for each action: registry "gp<port>_<n>"
     std::array<int32_t, kBindings> mouse;   // +0xD0 the mouse's control for each action (nothing here sets them)
 };
@@ -87,7 +87,9 @@ wchar_t* get_key_name(int code);
 // 0x005F3470 (cdecl): the hex number at `*cursor` (digits and upper-case A-F), the cursor moved past it.
 uint32_t parse_hex(std::string_view& cursor);
 // 0x005F34D0 (cdecl): the options and controls from HKEY_CURRENT_USER\<key> (PartyMod: thug2-decomp.ini).
+#ifdef _WIN32
 void load_registry_options(const char* key);
+#endif
 // 0x005F3BF0 (cdecl): the key's name set (at most 14 characters). Returns the table's entry.
 wchar_t* set_key_name(int code, const wchar_t* name);
 // 0x005F3C10 (cdecl): every key's name: "(NONE)", then the keyboard's.

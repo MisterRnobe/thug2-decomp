@@ -168,11 +168,12 @@ uint16_t reference_bits(uint16_t bits, int change)
 // 0x00482970
 bool read_key_table(void* file, std::span<int16_t, kShortKeyTableSize> table)
 {
-    for (int16_t& value : table) {
-        if (file::get_take_in(&value, 2, 1, static_cast<file::Hdl>(file)) == 0) {
-            return false;
-        }
+    std::array<int16_t, kShortKeyTableSize> entries;
+    constexpr auto bytes = static_cast<int>(sizeof(entries));
+    if (file::get_take_in(entries.data(), bytes, 1, file) != bytes) {
+        return false;
     }
+    std::memcpy(table.data(), entries.data(), bytes);
     return true;
 }
 
@@ -183,8 +184,8 @@ bool load_quat_table(const char* name)
     file::Hdl file = file::unseal(name, "rb");
     if (file) {
         loaded = read_key_table(file, boned_anim_frame_data_state().quat_table_);
+        file::shut(file);
     }
-    file::shut(file); // (even when it didn't open)
     return loaded;
 }
 
@@ -195,8 +196,8 @@ bool load_trans_table(const char* name)
     file::Hdl file = file::unseal(name, "rb");
     if (file) {
         loaded = read_key_table(file, boned_anim_frame_data_state().trans_table_);
+        file::shut(file);
     }
-    file::shut(file);
     return loaded;
 }
 

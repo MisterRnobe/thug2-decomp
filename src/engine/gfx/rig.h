@@ -176,6 +176,8 @@ public:
     [[nodiscard]] int bone_total() const { return bone_total_; }
 
 private:
+    template<bool Direct>
+    void build_matrices(const maths::QuatRotation* rotations, const maths::Vec4* translations);
     uint32_t flag_bits_{0};     // +0x00
     maths::Mat4* matrix_array_; // +0x04
     RigData* payload_;          // +0x08

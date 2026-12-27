@@ -2,8 +2,7 @@
 
 #include "render_pc/loading_dialog_panel.h"
 
-#include <windows.h>
-#include <mmsystem.h>
+#include "render_pc/loading_timer.h"
 
 #include <algorithm>
 #include <array>
@@ -38,7 +37,6 @@ namespace render::loading_dialog_panel {
 namespace {
 
 constexpr int kTimerPeriodMilliseconds = 33;
-constexpr int kTimerResolutionMilliseconds = 5;
 constexpr double kStallSeconds = 10.0;       // (as the loading console's "no activity")
 constexpr float kCircleError = 0.3F;         // (ImGui's style defaults: CircleTessellationMaxError)
 constexpr float kCurveTolerance = 1.25F;     // (CurveTessellationTol)
@@ -64,7 +62,7 @@ struct DialogPanel {
     ImDrawListSharedData shared;
     std::unique_ptr<ImDrawList> list;
     std::vector<gfx::loading_console::ScreenVertex> vertices;
-    UINT timer = 0;
+    uint32_t timer = 0;
     double shown_at = 0.0;
     std::atomic<bool> up{false};
 };
@@ -202,23 +200,25 @@ void draw_now()
     device.present();
 }
 
-void CALLBACK dialog_tick(UINT /*unused*/, UINT /*unused*/, DWORD_PTR /*unused*/, DWORD_PTR /*unused*/,
-                          DWORD_PTR /*unused*/)
+void dialog_tick(uint32_t id)
 {
+    std::lock_guard lock(render::screen_2d().screen_mutex());
+    if (dialog_panel().timer != id) {
+        return;
+    }
     if (!dialog_panel().up) {
         return;
     }
-    WaitForSingleObject(screen_2d().screen_mutex(), INFINITE);
     if (dialog_panel().up && device_made() && engine_parts().loading_screen_up() && !engine_parts().current_movie()) {
         draw_now();
     }
-    ReleaseMutex(screen_2d().screen_mutex());
 }
 
 } // namespace
 
 void show()
 {
+    std::lock_guard lock(render::screen_2d().screen_mutex());
     DialogPanel& panel = dialog_panel();
     if (!device_made() || !prepare_fonts(gfx::loading_dialog::look())) {
         return;
@@ -230,16 +230,17 @@ void show()
     panel.up = true;
     draw_now();
     if (panel.timer == 0U) {
-        panel.timer = timeSetEvent(kTimerPeriodMilliseconds, kTimerResolutionMilliseconds, &dialog_tick, 0, TIME_PERIODIC);
+        panel.timer = render::start_loading_timer<dialog_tick>(kTimerPeriodMilliseconds);
     }
 }
 
 void hide()
 {
+    std::lock_guard lock(render::screen_2d().screen_mutex());
     DialogPanel& panel = dialog_panel();
     panel.up = false;
     if (panel.timer != 0U) {
-        timeKillEvent(panel.timer);
+        SDL_RemoveTimer(panel.timer);
         panel.timer = 0;
     }
 }

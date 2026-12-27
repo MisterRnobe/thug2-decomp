@@ -5,7 +5,7 @@
 #include "base/core/enum_ops.h"
 #include "engine/memory/task_list.h"
 
-#include <windows.h>
+
 
 #include <algorithm>
 #include <cstdint>
@@ -17,6 +17,7 @@
 #include <span>
 
 #include "base/core/checksums.h"
+#include "base/core/dbg.h"
 #include "engine/memory/manager.h"
 #include "engine/memory/mem.h"
 #include "engine/lists/list_walk.h"
@@ -29,6 +30,7 @@
 #include "base/core/checked_index.h"
 #include "base/core/span_copy.h"
 #include "engine/net/transport.h"
+#include "platform/run_log.h"
 #include <gsl/pointers>
 #include <gsl/assert>
 #include "base/core/format.h"
@@ -84,7 +86,7 @@ void append_listener(HandlerLists* dispatcher, wire::MessageId id, HandlerSlotVa
     core::down_cast<Router>(dispatcher)
         ->append_listener(id, handler, flags, nullptr, static_cast<int>(priority));
 }
-int DispatchMessage(HandlerLists* dispatcher, InboundMsgCtx* context)
+int dispatch_message(HandlerLists* dispatcher, InboundMsgCtx* context)
 {
     return core::down_cast<Router>(dispatcher)->dispatch_msg(context);
 }
@@ -153,7 +155,7 @@ void AppHost::raise_fault()
     constexpr size_t kMessageSize = 0x400;
     std::array<char, kMessageSize> message{};
     text::format_to(message, "%s: Error %d\n", label_.data(), transport().last_error());
-    OutputDebugStringA(message.data());
+    debug::output_text(message.data());
 }
 
 // 0x00456B00
@@ -192,7 +194,9 @@ bool AppHost::get_bind(uint32_t /*address*/, uint16_t port)
         local.ip = kLoopbackAddress; // (NOT ORIGINAL - the LAN test's loopback-only mode)
     }
     if (transport().bind(sock_, local) < 0) {
-        if (transport().last_error() != kErrorAddressInUse) {
+        const auto error = transport().last_error();
+        get_log("net: %s could not bind UDP port %u (error %d)", label_.data(), unsigned(port), error);
+        if (error != kErrorAddressInUse) {
             raise_fault();
             return false;
         }
@@ -210,6 +214,7 @@ bool AppHost::get_bind(uint32_t /*address*/, uint16_t port)
         return false;
     }
     std::memcpy(local_address_.data(), &bound, sizeof(bound));
+    get_log("net: %s listening on UDP port %u", label_.data(), unsigned(port_of(bound.port)));
     return true;
 }
 
@@ -423,7 +428,7 @@ bool AppHost::dispatch_queued_sequenced_messages(Conn* conn)
             // NOT ORIGINAL (round FIX-LINK): no longer held for its turn (net_app_messages.cpp on_ordered_msgs)
             const uint32_t held = static_cast<uint32_t>(msg->byte_count() + sizeof(SeqQueuedMsg) + sizeof(OrderedMsgNode));
             conn->guard().held_ahead -= std::min(conn->guard().held_ahead, held);
-            const int result = DispatchMessage(&dispatcher_, &context);
+            const int result = dispatch_message(&dispatcher_, &context);
             if (result == kHandlerKeep) {
                 return true;
             }

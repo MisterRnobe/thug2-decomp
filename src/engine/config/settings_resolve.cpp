@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/core/checked_index.h"
+#include "base/core/str.h"
 #include "engine/config/settings_model.h"
 #include "engine/config/settings_text.h"
 
@@ -26,7 +27,7 @@ bool same_text(const char* a, const char* b)
     if (a == nullptr || b == nullptr) {
         return a == b;
     }
-    return std::strlen(a) == std::strlen(b) && _stricmp(a, b) == 0;
+    return std::strlen(a) == std::strlen(b) && ::text::compare_caseless(a, b) == 0;
 }
 
 // A number's value (false if the text isn't one).

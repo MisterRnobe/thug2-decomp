@@ -14,16 +14,8 @@
 // (kStages), and says so.
 namespace render::vulkan {
 
-struct ShaderProgram {
-    bool known = false; // the text was recognised
-    PixelProgram program = PixelProgram::kStages;
-    uint8_t material_passes = 0;
-    uint8_t material_alpha_flags = 0;
-    std::array<uint8_t, 4> material_modes{};
-    bool unlit = false; // the program's unlit twin: the vertex colour read as 0.5 grey
-};
-
-[[nodiscard]] ShaderProgram classify_pixel_shader(std::string_view source);
+using ::render::ShaderProgram;
+using ::render::classify_pixel_shader;
 
 // The program's part of a fragment key.
 void apply_program(const ShaderProgram& program, FragmentKey* key);

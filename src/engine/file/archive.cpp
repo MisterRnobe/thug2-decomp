@@ -1,7 +1,6 @@
 #include "engine/file/archive.h"
 
-#include <windows.h>
-
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -365,7 +364,9 @@ void ArchiveManager::load_pre(const char* name, bool async, bool report_missing,
         if (file::AsyncFileRef* file = file::async_open(path.data())) {
             PendingLoad& pending = core::at(pending_, queued_archive_count_);
             // The original copies with no limit; the field holds 63 characters.
-            strncpy_s(pending.name.data(), pending.name.size(), name, _TRUNCATE);
+            const auto length = std::min(pending.name.size() - 1, std::strlen(name));
+            std::memcpy(pending.name.data(), name, length);
+            core::at(pending.name, length) = '\0';
             pending.handle = file;
             ++queued_archive_count_;
             const int size = file::async_get_file_size(file);

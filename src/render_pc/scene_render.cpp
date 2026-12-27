@@ -2,6 +2,9 @@
 
 #include "base/core/checked_index.h"
 #include "render_pc/scene_render.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/world.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -157,10 +160,8 @@ int compare_distances(const void* a, const void* b)
     return 0;
 }
 
-namespace {
-
 // The shadows on the meshes a pass drew: no depth writes, no anisotropic filtering meanwhile.
-void draw_pass_shadows(SceneRef* scene, Lap& pass)
+void draw_opaque_shadows(SceneRef* scene, std::span<MeshRef* const> receivers)
 {
     if (renderer().z_write() == 1) {
         render::set_render_state(GpuRenderState::kZWriteEnable, 0);
@@ -171,7 +172,7 @@ void draw_pass_shadows(SceneRef* scene, Lap& pass)
     if (min_filter == gpu_value::kFilterAnisotropic) {
         gpu().set_sampler_state(0, GpuSamplerState::kMinFilter, gpu_value::kFilterLinear);
     }
-    draw_shadows(scene, std::span<MeshRef* const>(get_drawn()).first(static_cast<size_t>(pass.drawn())));
+    draw_shadows(scene, receivers);
     if (min_filter == gpu_value::kFilterAnisotropic) {
         gpu().set_sampler_state(0, GpuSamplerState::kMinFilter, gpu_value::kFilterAnisotropic);
     }
@@ -180,6 +181,8 @@ void draw_pass_shadows(SceneRef* scene, Lap& pass)
         renderer().set_z_write(1);
     }
 }
+
+namespace {
 
 // A scene's flagged transparent meshes sorted by depth, from `index` on; then the rest.
 void draw_flagged_and_rest(SceneRef* scene, Lap& pass, int& index)
@@ -221,7 +224,6 @@ void draw_scene(SceneRef* scene, ScenePass scene_pass)
 {
     auto flags = scene_pass.flags;
     const auto viewport = scene_pass.viewport;
-    Lap pass(flags, scene_pass.keep);
     if (scene->unknown40() != 0U) {
         return;
     }
@@ -234,6 +236,13 @@ void draw_scene(SceneRef* scene, ScenePass scene_pass)
         draw_shadow_volumes(scene, viewport);
         return;
     }
+#ifdef THUG2_IOS_LEGACY
+    if (mobile::enabled) {
+        mobile::draw_scene_passes(*scene, scene_pass);
+        return;
+    }
+#endif
+    Lap pass(flags, scene_pass.keep);
     if (scene->first_transparent() >= kNoTransparentMeshes) {
         flags &= ~kRenderNearFirst;
         pass.set_flags(flags);
@@ -241,35 +250,37 @@ void draw_scene(SceneRef* scene, ScenePass scene_pass)
     pass.set_viewport(viewport);
 
     if ((flags & kRenderOpaque) != 0U) {
-        for (int i = 0; i < scene->first_transparent(); ++i) {
-            MeshRef* mesh = core::at(scene->mesh_run(), i);
-            if (!pass.get_visible(mesh)) {
-                continue;
-            }
-            if ((flags & kRenderNearFirst) == 0U) {
-                pass.blit(mesh);
-            } else {
-                // The near ones now; their depth kept for the far ones after. (Not a number: never drawn.)
-                const float depth = view_setup().last_sphere_distance();
-                if (depth < kNear || depth == kNear) {
-                    pass.blit(mesh);
+        {
+            for (int i = 0; i < scene->first_transparent(); ++i) {
+                MeshRef* mesh = core::at(scene->mesh_run(), i);
+                if (!pass.get_visible(mesh)) {
+                    continue;
                 }
-                mesh->set_depth(view_setup().last_sphere_distance());
-            }
-            pass.remember(mesh);
-        }
-        if ((flags & kRenderNearFirst) != 0U) {
-            const int count = pass.drawn();
-            for (int j = 0; j < count; ++j) {
-                MeshRef* mesh = core::at(get_drawn(), j);
-                if (mesh->depth() > kNear) {
+                if ((flags & kRenderNearFirst) == 0U) {
                     pass.blit(mesh);
+                } else {
+                    // The near ones now; their depth kept for the far ones after. (Not a number: never drawn.)
+                    const float depth = view_setup().last_sphere_distance();
+                    if (depth < kNear || depth == kNear) {
+                        pass.blit(mesh);
+                    }
+                    mesh->set_depth(view_setup().last_sphere_distance());
+                }
+                pass.remember(mesh);
+            }
+            if ((flags & kRenderNearFirst) != 0U) {
+                const int count = pass.drawn();
+                for (int j = 0; j < count; ++j) {
+                    MeshRef* mesh = core::at(get_drawn(), j);
+                    if (mesh->depth() > kNear) {
+                        pass.blit(mesh);
+                    }
                 }
             }
         }
         // (not original: none in the outlines' mask - render_pc/outline_draw.h)
         if ((scene->flags() & kSceneFlagShadows) != 0U && !outline_draw::flat_on()) { // shadows on the meshes drawn
-            draw_pass_shadows(scene, pass);
+            draw_opaque_shadows(scene, std::span<MeshRef* const>(get_drawn()).first(static_cast<size_t>(pass.drawn())));
         }
         pass.forget_drawn();
         if ((flags & kRenderStats) != 0U) {
@@ -280,18 +291,20 @@ void draw_scene(SceneRef* scene, ScenePass scene_pass)
     if ((flags & kRenderTransparent) == 0U) {
         return;
     }
-    // The transparent meshes up to the flagged ones.
-    int index = scene->first_transparent();
-    for (; index < scene->first_flagged(); ++index) {
-        MeshRef* mesh = core::at(scene->mesh_run(), index);
-        if (!pass.get_visible(mesh)) {
-            continue;
+    {
+        // The transparent meshes up to the flagged ones.
+        int index = scene->first_transparent();
+        for (; index < scene->first_flagged(); ++index) {
+            MeshRef* mesh = core::at(scene->mesh_run(), index);
+            if (!pass.get_visible(mesh)) {
+                continue;
+            }
+            pass.blit(mesh);
+            pass.remember(mesh);
         }
-        pass.blit(mesh);
-        pass.remember(mesh);
-    }
-    if (scene->flagged_count() > 0) {
-        draw_flagged_and_rest(scene, pass, index);
+        if (scene->flagged_count() > 0) {
+            draw_flagged_and_rest(scene, pass, index);
+        }
     }
     if ((scene->flags() & kSceneFlagShadows) != 0U && !outline_draw::flat_on()) {
         draw_shadows(scene, std::span<MeshRef* const>(get_drawn()).first(static_cast<size_t>(pass.drawn())));

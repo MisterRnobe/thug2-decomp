@@ -8,12 +8,16 @@
 // is under it then, so the renderer's first pictures (black, while the first view's frames are made ready) aren't seen.
 // Original behaviour: the window black until the start-up loading screen.
 #include <string>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace boot_splash {
 
 // Up over `game` (once a run), on its thread; `display_font`: the name's face, a file (missing: Windows' own).
+#ifdef _WIN32
 void start(HWND game, const std::string& display_font);
+#endif
 // Faded out and gone, on its thread - the game has a picture of its own to show. Nothing when it isn't up.
 void finish();
 // (round LIVEMENU) The start-up has a first view (game/skate/resident_front_end.h): a still picture of the level the

@@ -2,7 +2,12 @@
 
 #include "platform/startup_timeline.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <SDL3/SDL_thread.h>
+#include <SDL3/SDL_timer.h>
+#endif
 
 #include <array>
 #include <atomic>
@@ -22,14 +27,20 @@ std::atomic<bool>& over()
     return done;
 }
 
+#ifdef _WIN32
 uint64_t as_ticks(const FILETIME& time)
 {
     return (static_cast<uint64_t>(time.dwHighDateTime) << 32U) | time.dwLowDateTime;
 }
 
+using ThreadId = DWORD;
+#else
+using ThreadId = SDL_ThreadID;
+#endif
+
 // What the main thread did with files since the last mark (its own thread's alone: no lock).
 struct Files {
-    DWORD thread = 0; // the first to mark
+    ThreadId thread = 0; // the first to mark
     int opened = 0;
     int64_t open_ticks = 0;
     int64_t read_ticks = 0;
@@ -41,6 +52,7 @@ Files& files()
     return since;
 }
 
+#ifdef _WIN32
 int64_t counter()
 {
     LARGE_INTEGER now;
@@ -56,13 +68,20 @@ double milliseconds(int64_t ticks)
     return static_cast<double>(ticks) * kMillisecondsPerSecond / static_cast<double>(frequency.QuadPart);
 }
 
-bool main_thread() { return files().thread == GetCurrentThreadId(); }
+ThreadId current_thread() { return GetCurrentThreadId(); }
+#else
+int64_t counter() { return static_cast<int64_t>(SDL_GetTicksNS()); }
+double milliseconds(int64_t ticks) { return static_cast<double>(ticks) * 1.0e-6; }
+ThreadId current_thread() { return SDL_GetCurrentThreadID(); }
+#endif
+
+bool main_thread() { return files().thread == current_thread(); }
 
 // " (files since the last: 312 opened in 40 ms, read in 25 ms)", once it is worth a word; counted from here again.
 std::string files_since()
 {
     if (files().thread == 0) {
-        files().thread = GetCurrentThreadId();
+        files().thread = current_thread();
     }
     if (!main_thread()) {
         return {};
@@ -84,6 +103,7 @@ std::string files_since()
 
 double seconds_since_launch()
 {
+#ifdef _WIN32
     constexpr double kTicksPerSecond = 1.0e7; // FILETIME: 100 ns
     FILETIME created{};
     FILETIME exited{};
@@ -97,6 +117,9 @@ double seconds_since_launch()
     const uint64_t from = as_ticks(created);
     const uint64_t to = as_ticks(now);
     return to > from ? static_cast<double>(to - from) / kTicksPerSecond : 0.0;
+#else
+    return static_cast<double>(SDL_GetTicksNS()) * 1.0e-9;
+#endif
 }
 
 void mark(const char* what)

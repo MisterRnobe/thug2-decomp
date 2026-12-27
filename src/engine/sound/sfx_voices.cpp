@@ -13,7 +13,11 @@
 #include <span>
 #include <vector>
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform/run_log.h"
+#endif
 
 #include <array>
 #include <gsl/assert>
@@ -26,6 +30,7 @@
 #include "engine/file/disk.h"
 #include "engine/file/disk_files.h"
 #include "engine/file/file_system.h"
+#include "engine/file/file_load.h"
 #include "engine/gfx/view_cam.h"
 #include "base/maths/mat4.h"
 #include "base/maths/x87.h"
@@ -37,7 +42,7 @@
 #include "engine/audio/music_api.h"
 #include "engine/script/param_struct.h"
 #include "engine/sys/game_config.h"
-#include "platform/platform_system.h"
+
 #include "engine/sys/stopwatch.h"
 #include "base/core/ints.h"
 #include "base/core/checked_index.h"
@@ -55,6 +60,51 @@ namespace sound {
 using maths::X87;
 
 namespace {
+
+constexpr int kMaxStepIndex = 88; // the ADPCM step table's last index
+constexpr int kSampleMax = 32767;
+constexpr int kSampleMinMagnitude = 32768;
+// IMA ADPCM's tables (0x0068E0C0, 0x0068E0E0).
+const std::array<int, 8> kIndexSteps = {{-1, -1, -1, -1, 2, 4, 6, 8}};
+const std::array<int, 89> kSteps = {{7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,   21,    23,
+                        25,    28,    31,    34,    37,    41,    45,    50,    55,    60,    66,   73,    80,
+                        88,    97,    107,   118,   130,   143,   157,   173,   190,   209,   230,  253,   279,
+                        307,   337,   371,   408,   449,   494,   544,   598,   658,   724,   796,  876,   963,
+                        1060,  1166,  1282,  1411,  1552,  1707,  1878,  2066,  2272,  2499,  2749, 3024,  3327,
+                        3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,  9493, 10442, 11487,
+                        12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767}};
+
+// 0x005F5A20 (cdecl): `count` 16-bit samples from 4-bit ADPCM (two to a byte, the low nibble first): each nibble
+// moves the step index first, then adds +-(step x magnitude / 4 + step / 8), within 16 bits.
+void decode_adpcm(std::span<int16_t> out, std::span<const uint8_t> in)
+{
+    int sample = 0;
+    int index = 0;
+    size_t read = 0;
+    for (size_t i = 0; i < out.size(); ++i) {
+        const int nibble = ((i & 1) != 0U) ? core::at(in, read++) >> 4 : core::at(in, read) & 0xF;
+        const int magnitude = nibble & 7;
+        index += core::at(kIndexSteps, magnitude);
+        if (index < 0) {
+            index = 0;
+        } else if (index > kMaxStepIndex) {
+            index = kMaxStepIndex;
+        }
+        const int step = core::at(kSteps, index);
+        int change = (step * magnitude >> 2) + (step >> 3);
+        if ((nibble >> 3) != 0) {
+            change = -change;
+        }
+        sample += change;
+        if (sample > kSampleMax) {
+            sample = kSampleMax;
+        } else if (sample < -kSampleMinMagnitude) {
+            sample = -kSampleMinMagnitude;
+        }
+        core::at(out, i) = static_cast<int16_t>(sample);
+    }
+}
+
 constexpr size_t kVoiceCount = 48;
 constexpr int kMaxVoices = 0x30;             // the voices used, at the most
 constexpr int kFewHardwareBuffers = 0x10;    // a sound card with this many mixing buffers or fewer gets all the voices
@@ -760,8 +810,12 @@ bool read_in(PcWave& pc_wave, const char* file_name, uint32_t flags)
     // Not original: the data overlay's copy first (thug2-decomp-data\sounds\..., engine/file/data_overlay.h - THAW's
     // BMX sounds, tools/pipeline/thaw_bmx/convert.ts).
     std::array<char, fs::kLoosePathSize> overlay{};
+    std::array<char, file::kDiskPathSize> disk_path{};
     if (fs::file_system().loose_override(file_name, overlay)) {
         file_name = overlay.data();
+    } else if (std::string_view(file_name).starts_with("data\\")) {
+        file::make_disk_path(disk_path, file_name + 5);
+        file_name = disk_path.data();
     }
     fs::OwnedStream file = fs::open_stream(file_name, "rb"); // (fopen)
     if (!file) {
@@ -793,7 +847,7 @@ bool read_in(PcWave& pc_wave, const char* file_name, uint32_t flags)
     uint32_t size = pc_wave.bytes_per_second_;
     pc_wave.bytes_per_second_ = pc_wave.bits_per_sample_ * pc_wave.samples_per_second_ >> 3;
     void* converted = memory::alloc(size);
-    os_layer::decode_adpcm(std::span<int16_t>(static_cast<int16_t*>(converted), size >> 1),
+    decode_adpcm(std::span<int16_t>(static_cast<int16_t*>(converted), size >> 1),
                            std::span<const uint8_t>(wave.samples(), wave.sample_bytes()));
     pc_wave.data = static_cast<uint8_t*>(converted);
     pc_wave.data_size_ = size;
@@ -833,8 +887,12 @@ bool load_wave(const char* path, uint32_t /*checksum*/, SoundWaveSlot* entry, in
         entry->not_streamed_ = load_type == 0;
         return true;
     }
+#ifdef _WIN32
     OutputDebugStringA(file_name.data());
     OutputDebugStringA("\n");
+#else
+    log_line(file_name.data());
+#endif
     entry->wave = nullptr;
     entry->looping = false;
     entry->not_streamed_ = false;
@@ -857,6 +915,10 @@ void apply_voice_settings(int index, VolumeRef* volume, float pitch)
     if (has_3d() && volume->kind_tag() == VolumeRef::kType3d && voice.buffer_3d_) {
         // 3D: the sound placed relative to the camera hearing it, the listener facing the viewport's way
         void* camera = nearest_camera(&volume->anchor_point(), nullptr);
+        if (!camera) {
+            output().set_buffer_volume(voice.buffer, audio::kSilentAttenuation);
+            return;
+        }
         void* viewport = viewport_camera(0);
         maths::Vec4 relative = volume->anchor_point() - *viewer_location(camera);
         if (camera != viewport && viewport) {
@@ -955,7 +1017,8 @@ int play_voice(const SoundWaveSlot* entry, VolumeRef* volume, float pitch)
     if (voice.playing && voice.buffer) {
         output().stop_buffer(voice.buffer);
     }
-    if (wave != voice.wave) {
+    const bool three_d = has_3d() && wave->channels == 1 && volume->kind_tag() == VolumeRef::kType3d;
+    if (wave != voice.wave || three_d != (voice.buffer_3d_ != nullptr)) {
         if (voice.buffer_3d_) {
             output().release_buffer_3d(voice.buffer_3d_);
         }
@@ -965,7 +1028,6 @@ int play_voice(const SoundWaveSlot* entry, VolumeRef* volume, float pitch)
         }
         voice.buffer = nullptr;
         voice.wave = nullptr;
-        const bool three_d = has_3d() && volume->kind_tag() == VolumeRef::kType3d;
         wave->desc_flags_ = three_d ? kDescFlags3d : kDescFlags2d;
         wave->desc_3d_algorithm_ = kDefault3dAlgorithm;
         // (the wave's buffer description, sfx.h; its format the wave's first fields - the original pointed
@@ -987,7 +1049,7 @@ int play_voice(const SoundWaveSlot* entry, VolumeRef* volume, float pitch)
         if (!created.made) {
             return -1;
         }
-        if (has_3d() && volume->kind_tag() == VolumeRef::kType3d) {
+        if (three_d) {
             voice.buffer_3d_ = output().buffer_3d(created.buffer);
         }
         output().fill_buffer(created.buffer, std::span<const uint8_t>(wave->data, wave->desc_bytes_));
@@ -997,6 +1059,14 @@ int play_voice(const SoundWaveSlot* entry, VolumeRef* volume, float pitch)
     voice.frequency = 0;
     apply_voice_settings(index, volume, pitch);
     const bool played = output().play_buffer(voice.buffer, entry->looping);
+#ifdef __APPLE__
+    static bool logged_first_effect = false;
+    if (played && !logged_first_effect) {
+        logged_first_effect = true;
+        get_log("audio: first game effect %08x, %u Hz, %u bytes", entry->checksum, wave->samples_per_second_,
+                wave->desc_bytes_);
+    }
+#endif
     ++playing_voices();
     voice.playing = true;
     return played ? index : -1;

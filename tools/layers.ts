@@ -63,7 +63,7 @@ function sourceFiles(folder: string, out: string[] = []): string[] {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
         const path = join(folder, entry.name);
         if (entry.isDirectory()) sourceFiles(path, out);
-        else if (/\.(cpp|h|inc)$/.test(entry.name)) out.push(path);
+        else if (/\.(cpp|mm|h|inc)$/.test(entry.name)) out.push(path);
     }
     return out;
 }

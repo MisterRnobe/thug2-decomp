@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
 #include <ratio>
 #include <span>
 #include <string>
@@ -78,6 +79,20 @@ struct Entry {
     std::string path; // whole, in small letters
     uint8_t asked = 0;
     std::atomic<Step> step{Step::kWaiting};
+#ifdef THUG2_IOS_LEGACY
+    // iOS 10 has no libc++ atomic wait support.
+    std::mutex ready_mutex;
+    std::condition_variable ready;
+#endif
+    void wait_for_read()
+    {
+#ifdef THUG2_IOS_LEGACY
+        std::unique_lock lock(ready_mutex);
+        ready.wait(lock, [this] { return step.load(std::memory_order_acquire) != Step::kAsking; });
+#else
+        step.wait(Step::kAsking, std::memory_order_acquire);
+#endif
+    }
     PathKind kind = PathKind::kNone;
     bool kind_known = false;
     Bytes bytes;            // null: it couldn't be opened (`error`), or it isn't kept here (`not_kept`: too large)
@@ -372,8 +387,16 @@ void ask_ahead(Disk& under, Session& session)
         entry.began = now();
         ask(under, entry);
         entry.took = now() - entry.began;
+#ifdef THUG2_IOS_LEGACY
+        {
+            std::lock_guard lock(entry.ready_mutex);
+            entry.step.store(Step::kReady, std::memory_order_release);
+        }
+        entry.ready.notify_all();
+#else
         entry.step.store(Step::kReady, std::memory_order_release);
         entry.step.notify_all();
+#endif
     }
 }
 
@@ -406,7 +429,7 @@ void leave(Entry& entry)
 {
     for (Step step = entry.step.load(); step != Step::kLeft;) {
         if (step == Step::kAsking) {
-            entry.step.wait(Step::kAsking);
+            entry.wait_for_read();
             step = entry.step.load();
         } else if (entry.step.compare_exchange_weak(step, Step::kLeft)) {
             return;
@@ -429,7 +452,7 @@ public:
         list_file_ = std::move(list_file);
         const auto session = std::make_shared<Session>();
         read_list(under, folder_, list_file_, *session);
-        session_.store(session);
+        std::atomic_store(&session_, session);
         on_.store(true);
         if (session->entries.empty()) {
             return;
@@ -445,7 +468,7 @@ public:
         if (!on_.exchange(false)) {
             return;
         }
-        const std::shared_ptr<Session> session = session_.exchange(nullptr);
+        const std::shared_ptr<Session> session = std::atomic_exchange(&session_, std::shared_ptr<Session>{});
         session->next.store(session->entries.size()); // (what wasn't asked yet isn't)
         Questions questions;
         {
@@ -681,7 +704,7 @@ private:
             return {};
         }
         note(key.get(), question);
-        const std::shared_ptr<Session> session = session_.load();
+        const std::shared_ptr<Session> session = std::atomic_load(&session_);
         if (session != nullptr) {
             const auto found = session->index.find(key.get());
             if (found != session->index.end() && (found->second->asked & question) != 0U) {
@@ -692,7 +715,7 @@ private:
                 }
                 if (step == Step::kAsking) {
                     const startup_timeline::FileTimer timed(startup_timeline::FileWork::kRead);
-                    entry.step.wait(Step::kAsking, std::memory_order_acquire);
+                    entry.wait_for_read();
                     step = entry.step.load(std::memory_order_acquire);
                 }
                 if (step == Step::kReady) {
@@ -719,7 +742,7 @@ private:
     // `path` is about to change: what was read of it, of the folders it is in and of their listings isn't given any more.
     void forget(const char* path)
     {
-        const std::shared_ptr<Session> session = session_.load();
+        const std::shared_ptr<Session> session = std::atomic_load(&session_);
         if (session == nullptr) {
             return;
         }
@@ -751,7 +774,7 @@ private:
     std::string folder_;
     std::string list_file_;
     std::atomic<bool> on_{false};
-    std::atomic<std::shared_ptr<Session>> session_;
+    std::shared_ptr<Session> session_;
     OpenFiles files_;
     std::mutex asked_mutex_;
     Questions asked_; // this start's

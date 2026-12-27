@@ -1,7 +1,13 @@
 // Full-screen effects: see screen_fx.h.
 
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/gles/effects.h"
+#endif
 #include "render_pc/screen_fx.h"
 
+#ifdef IPAD_DIRECT_PRESENT
+#include <SDL3/SDL_log.h>
+#endif
 #include <cstdint>
 #include <array>
 
@@ -153,7 +159,10 @@ void draw_screen_quad(uint32_t blend, void* target, void* source, maths::Vec2 uv
             {.x = 0.0F, .y = height, .z = 0.0F, .rhw = 1.0F, .colour = colour, .u = u0, .v = v1},
             {.x = width, .y = height, .z = 0.0F, .rhw = 1.0F, .colour = colour, .u = u1, .v = v1},
         }};
-        gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(TexturedVertex));
+#ifdef THUG2_IOS_LEGACY
+        if (!gles::draw_effect(shader ? gles::Effect::Tint : gles::Effect::Cutoff, source_texture, quad.data()))
+#endif
+            gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(TexturedVertex));
     } else {
         set_pixel_shader(get_shader(kPixelShader94c), nullptr);
         // (the vertex format is left as it was)
@@ -163,7 +172,10 @@ void draw_screen_quad(uint32_t blend, void* target, void* source, maths::Vec2 uv
             {.x = 0.0F, .y = height, .z = 0.0F, .rhw = 1.0F, .colour = colour},
             {.x = width, .y = height, .z = 0.0F, .rhw = 1.0F, .colour = colour},
         }};
-        gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(FlatVertex));
+#ifdef THUG2_IOS_LEGACY
+        if (!gles::draw_effect(gles::Effect::Flat, nullptr, quad.data()))
+#endif
+            gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(FlatVertex));
     }
     count_draw(2);
     change_fog(fog_was_on);
@@ -173,6 +185,33 @@ void draw_screen_quad(uint32_t blend, void* target, void* source, maths::Vec2 uv
 void begin_screen_effects()
 {
     effects_state().set_screen_copy_in_use(false);
+#ifdef THUG2_IOS_LEGACY
+    // Keep both history textures current whenever a blur sequence starts.
+#ifdef IPAD_DIRECT_PRESENT
+    constexpr bool requested = true;
+#else
+    const bool requested = gles::directRequested;
+#endif
+    const bool bypass = requested && !effects_state().screen_blur() && back_buffer_surface() && back_depth_surface();
+#ifdef IPAD_GURNEY
+    gles::directApplied = bypass;
+#endif
+#ifdef IPAD_DIRECT_PRESENT
+    static unsigned frames{}, direct{};
+    direct += bypass;
+    if (++frames == 120) {
+        SDL_Log("direct frames=%u bypass=%u", frames, direct);
+        frames = direct = 0;
+    }
+#endif
+    if (bypass) {
+        set_render_target_and_depth({.surface = back_buffer_surface(), .depth = back_depth_surface()});
+        const bool fog = view_setup().fog_setting() && view_setup().distance_clipping();
+        const auto colour = fog ? engine_parts().fog_colour() : renderer().render_camera().background_colour_;
+        gpu().clear(0, nullptr, gpu_value::kClearTarget | gpu_value::kClearDepth, colour, 1.0F, 0);
+        return;
+    }
+#endif
     GpuSurface* surface = nullptr;
     if (effects_state().screen_blur() > 2) { // the motion blur
         gpu().texture_surface(current_screen_copy(), 0, &surface);
@@ -207,6 +246,9 @@ void copy_screen_quarter()
     GpuTexture* source = current_screen_copy();
     GpuTexture* quarter = screen_copy(2);
     // NOT ORIGINAL - [Graphics] msaa (engine/gfx/graphics_options.h): the frame so far resolved into the copy first.
+#ifdef THUG2_IOS_LEGACY
+    gles::discard_scene_depth(source);
+#endif
     graphics_options::resolve_scene_target(source);
     change_phase(RenderStateId::kDepthBias, 0);
     change_phase(RenderStateId::kLighting, 0);
@@ -247,32 +289,41 @@ void get_bloom()
     GpuTexture* texture_a = screen_copy(3);
     GpuTexture* texture_b = screen_copy(4);
     change_phase(RenderStateId::kAlphaBlend, 1);
-    GpuSize unused;
-    gpu().texture_level_size(texture_b, 0, &unused);
-    for (int tap = 0; tap < 4; ++tap) {
-        draw_screen_quad(static_cast<uint32_t>(tap > 0), texture_b, texture_a, {.x = 0.0F, .y = tap_offset(tap)},
-                         tap_colour(tap_weight(tap)), true);
-    }
-    texture_b = screen_copy(4);
-    texture_a = screen_copy(3);
-    for (int tap = 0; tap < 4; ++tap) {
-        draw_screen_quad(static_cast<uint32_t>(tap > 0), texture_a, texture_b, {.x = tap_offset(tap), .y = 0.0F},
-                         tap_colour(tap_weight(tap)), true);
-    }
+    auto blur = [](GpuTexture* target, GpuTexture* source, bool horizontal) {
+#ifdef THUG2_IOS_LEGACY
+        GpuSize size{};
+        if (gpu().texture_level_size(target, 0, &size) >= 0 && size.width && size.height) {
+            set_texture(0, nullptr);
+            set_target(target, nullptr);
+            choose_blend_mode(0);
+            const float w = float(size.width), h = float(size.height);
+            const float u = .5f / w, v = .5f / h;
+            const std::array<TexturedVertex, 4> quad{{
+                {0, 0, 0, 1, kNeutralColour, u, v}, {w, 0, 0, 1, kNeutralColour, 1 + u, v},
+                {0, h, 0, 1, kNeutralColour, u, 1 + v}, {w, h, 0, 1, kNeutralColour, 1 + u, 1 + v}}};
+            gles::BlurKernel kernel{screen_fx_state().blur_tap_offsets_, {}, horizontal};
+            for (int i = 0; i < 4; ++i)
+                kernel.weights[i] = float(tap_colour(tap_weight(i)) & 255) * (2.f / 255.f);
+            if (gles::draw_blur(source, quad.data(), kernel)) {
+                count_draw(2);
+                return;
+            }
+        }
+#endif
+        for (int tap = 0; tap < 4; ++tap) {
+            const float offset = tap_offset(tap);
+            draw_screen_quad(static_cast<uint32_t>(tap > 0), target, source,
+                             {.x = horizontal ? offset : 0.f, .y = horizontal ? 0.f : offset},
+                             tap_colour(tap_weight(tap)), true);
+        }
+    };
+    blur(texture_b, texture_a, false);
+    blur(texture_a, texture_b, true);
     draw_screen_quad(0, screen_copy(kScreenCopyBlurA), screen_copy(3), {.x = 0.0F, .y = 0.0F}, kNeutralColour, true);
     texture_b = screen_copy(kScreenCopyBlurB);
     texture_a = screen_copy(kScreenCopyBlurA);
-    gpu().texture_level_size(texture_b, 0, &unused);
-    for (int tap = 0; tap < 4; ++tap) {
-        draw_screen_quad(static_cast<uint32_t>(tap > 0), texture_b, texture_a, {.x = 0.0F, .y = tap_offset(tap)},
-                         tap_colour(tap_weight(tap)), true);
-    }
-    texture_b = screen_copy(kScreenCopyBlurB);
-    texture_a = screen_copy(kScreenCopyBlurA);
-    for (int tap = 0; tap < 4; ++tap) {
-        draw_screen_quad(static_cast<uint32_t>(tap > 0), texture_a, texture_b, {.x = tap_offset(tap), .y = 0.0F},
-                         tap_colour(tap_weight(tap)), true);
-    }
+    blur(texture_b, texture_a, false);
+    blur(texture_a, texture_b, true);
     set_target(current_screen_copy(), scene_depth_surface());
     if (!kBlurSecondPass) {
         return;
@@ -323,7 +374,10 @@ void get_bloom()
         set_texture(1, nullptr);
         set_texture(2, nullptr);
         set_texture(3, nullptr);
-        gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(TexturedVertex));
+#ifdef THUG2_IOS_LEGACY
+        if (!gles::draw_effect(gles::Effect::Tint, blurred, quad.data()))
+#endif
+            gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(TexturedVertex));
         count_draw(2);
     }
     change_phase(RenderStateId::kAlphaTest, 1);

@@ -1,3 +1,9 @@
+#ifdef IPAD_ISOLATE
+#include "platform/isolate.h"
+#endif
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The model component's construction, destruction, initialisation and update (GameObjects::MeshInstanceModule; the rest in
 // model_component.cpp). From the disassembly of 0x0041FFA0-0x00420058, 0x00420270-0x0042028E, 0x00420350-0x004204ED,
 // 0x00420BF0-0x00421225, 0x00421230-0x004213D6, 0x00421490-0x004215DE and 0x004219F0-0x00421AD7.
@@ -176,6 +182,12 @@ void MeshInstanceModule::follow_rig()
 // 0x004219F0
 void MeshInstanceModule::tick_frame()
 {
+#ifdef IPAD_ISOLATE
+    if (island::simulation) return;
+#endif
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::models);
+#endif
     maths::Mat4 matrix{};
     if (level_object_) {
         // A level object: its sector's model follows.

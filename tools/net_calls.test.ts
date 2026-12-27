@@ -34,6 +34,7 @@ function using(pattern: RegExp, wanted: RegExp = /\.(cpp|h)$/): string[] {
 }
 
 const BACKEND = "net_winsock/";
+const MACOS_BACKEND = "os_macos/macos_transport.cpp";
 // The GameSpy SDK's glue: Winsock's types where the SDK's functions take them (the game's socket handed to the SDK,
 // the SDK's addresses handed back).
 const SDK_GLUE = "platform/gamespy.cpp";
@@ -59,10 +60,12 @@ test("only net_winsock/ includes Winsock's headers", () => {
     assert.ok(users.includes("net_winsock/winsock_transport.cpp"), "net_winsock/winsock_transport.cpp includes them");
 });
 
-test("only net_winsock/ (and the GameSpy SDK's glue, for the SDK's types) uses Winsock", () => {
+test("only the socket backends and the GameSpy SDK's glue use native socket calls or types", () => {
     const users = using(WINSOCK_CALLS);
     assert.deepEqual(
-        users.filter((name) => !name.startsWith(BACKEND) && name !== SDK_GLUE && name !== SDK_GLUE_CHECK),
+        users.filter(
+            (name) => !name.startsWith(BACKEND) && name !== MACOS_BACKEND && name !== SDK_GLUE && name !== SDK_GLUE_CHECK,
+        ),
         [],
     );
     assert.ok(users.includes("net_winsock/winsock_transport.cpp"), "net_winsock/winsock_transport.cpp makes the calls");
@@ -78,7 +81,7 @@ test("only net_winsock/ links ws2_32 (the GameSpy SDK links it for itself)", () 
     );
 });
 
-test("only app/ installs a transport and picks Winsock's", () => {
+test("application entry points select the game transport and the standalone LAN check installs its peers", () => {
     const pickers = using(/^\s*#\s*include\s*"net_winsock\/winsock_transport\.h"/m);
     assert.deepEqual(
         pickers.filter((name) => !name.startsWith("app/") && name !== "net_winsock/winsock_transport.cpp"),
@@ -93,6 +96,6 @@ test("only app/ installs a transport and picks Winsock's", () => {
             (name) =>
                 name !== "engine/net/transport.h" && name !== "engine/net/transport.cpp" && !name.startsWith("tests/"),
         ),
-        ["app/main.cpp"],
+        ["app/macos_game_main.cpp", "app/main.cpp", "os_ios/engine_entry.cpp"],
     );
 });

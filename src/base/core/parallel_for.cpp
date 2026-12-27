@@ -10,7 +10,11 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
 #include <xmmintrin.h> // _mm_getcsr / _mm_setcsr (x86 and x64, MSVC and GCC)
+#else
+#include <cfenv>
+#endif
 
 #include "base/core/no_destroy.h"
 #include "base/maths/fpu_precision.h"
@@ -21,6 +25,36 @@ namespace core {
 namespace {
 
 constexpr std::size_t kMostWorkers = 4;
+
+struct FloatingPointState {
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+    unsigned int fpu_word = 0;
+    unsigned int sse_word = 0;
+
+    void capture()
+    {
+        fpu_word = maths::fpu_word();
+        sse_word = _mm_getcsr();
+    }
+
+    void restore() const
+    {
+        maths::restore_fpu_word(fpu_word);
+        _mm_setcsr(sse_word);
+    }
+#else
+    std::fenv_t environment{};
+    bool captured = false;
+
+    void capture() { captured = std::fegetenv(&environment) == 0; }
+    void restore() const
+    {
+        if (captured) {
+            std::fesetenv(&environment);
+        }
+    }
+#endif
+};
 
 // The pool: its workers wait for a job's generation to change, take pieces until none are left, and count themselves
 // done. One job at a time (the caller waits for it).
@@ -47,11 +81,8 @@ public:
         {
             const std::scoped_lock lock(mutex_);
             // the caller's floating-point state taken by every worker for the job: the same arithmetic on every thread
-            // (a 32-bit build's game thread runs its x87 at 24 bits - maths/fpu_precision.h; a ported career's game
-            // thread its x87 registers' values - maths/x87.h)
-            fpu_word_ = maths::fpu_word();
-            x87_single_ = maths::x87_single();
-            sse_word_ = _mm_getcsr();
+            // (a 32-bit build's game thread runs its x87 at 24 bits - maths/fpu_precision.h)
+            floating_point_.capture();
             work_ = &work;
             count_ = count;
             next_.store(0);
@@ -79,23 +110,17 @@ private:
         for (;;) {
             const std::function<void(std::size_t)>* work = nullptr;
             std::size_t count = 0;
-            unsigned int fpu_word = 0;
-            unsigned int sse_word = 0;
-            bool x87_single = false;
+            FloatingPointState floating_point;
             {
                 std::unique_lock lock(mutex_);
                 wake_.wait(lock, [this, seen] { return generation_ != seen; });
                 seen = generation_;
                 work = work_;
                 count = count_;
-                fpu_word = fpu_word_;
-                sse_word = sse_word_;
-                x87_single = x87_single_;
+                floating_point = floating_point_;
             }
             if (work != nullptr) {
-                maths::restore_fpu_word(fpu_word);
-                _mm_setcsr(sse_word);
-                maths::set_x87_single(x87_single);
+                floating_point.restore();
                 take(*work, count);
             }
             {
@@ -112,9 +137,7 @@ private:
     std::condition_variable done_;
     const std::function<void(std::size_t)>* work_ = nullptr;
     std::size_t count_ = 0;
-    unsigned int fpu_word_ = 0;
-    unsigned int sse_word_ = 0;
-    bool x87_single_ = false;
+    FloatingPointState floating_point_;
     std::atomic<std::size_t> next_{0};
     std::size_t busy_ = 0;
     uint64_t generation_ = 0;

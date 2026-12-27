@@ -30,6 +30,7 @@
 #include "engine/script/context.h"
 #include "platform/crt.h"
 #include "engine/net/transport.h"
+#include "platform/run_log.h"
 #include "engine/sys/stopwatch.h"
 #include "engine/gfx/anim_blend.h"
 #include "engine/gfx/render_constants.h"
@@ -367,7 +368,10 @@ int on_server_reply_msg(net::InboundMsgCtx* context)
     server->set_host_mode(int{static_cast<int8_t>(reply->host_mode)});
     server->set_ranked(reply->logged_in);
     server->set_skill_level(static_cast<int8_t>(reply->skill_level));
-    server->set_port_no(kPort);
+    server->set_port_no(context->sender_conn()->port_no());
+    get_log("LAN: found %s at %s:%d (%d/%d players)", server->label().data(),
+            net::transport().address_text(server->remote_ip()), int(server->port_no()), server->num_players(),
+            server->max_players());
     for (int i = 0; i < server->num_players() && i < kServerInfoPlayers; ++i) {
         server->enroll_player(core::at(reply->players, i).data(), 0);
     }

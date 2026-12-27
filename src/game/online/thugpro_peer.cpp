@@ -1,6 +1,8 @@
+#include "base/core/str.h"
 // NOT ORIGINAL - the THUGPRO peer mode (see thugpro_peer.h). Approach and layouts from Morten1337's thugpro_proxy and
 // thugpro scripts (used with his permission; rewritten in this project's terms, nothing copied).
 
+#include "base/core/str.h"
 #include "game/online/thugpro_peer.h"
 
 #include <algorithm>
@@ -109,7 +111,7 @@ int& override()
 
 bool read_peer_mode()
 {
-    if (_stricmp(net::get_game_name(), "thugpro") == 0) {
+    if (text::compare_caseless(net::get_game_name(), "thugpro") == 0) {
         return true;
     }
     return build_info::fetch_flag("online", "thugpro_peer", false);
@@ -1069,7 +1071,7 @@ namespace {
 uint32_t state_named(const char* word, const char* const* names, size_t count)
 {
     for (size_t i = 0; i < count; ++i) {
-        if (_stricmp(word, core::at(std::span<const char* const>(names, count), i)) == 0) {
+        if (text::compare_caseless(word, core::at(std::span<const char* const>(names, count), i)) == 0) {
             return checksums::hash_from_text(core::at(std::span<const char* const>(names, count), i));
         }
     }
@@ -1078,9 +1080,9 @@ uint32_t state_named(const char* word, const char* const* names, size_t count)
 
 bool on_off(const char* word, bool* on)
 {
-    if (_stricmp(word, "on") == 0) {
+    if (text::compare_caseless(word, "on") == 0) {
         *on = true;
-    } else if (_stricmp(word, "off") == 0) {
+    } else if (text::compare_caseless(word, "off") == 0) {
         *on = false;
     } else {
         return false;
@@ -1162,7 +1164,7 @@ constexpr auto kRuleWords = std::to_array<RuleWord>({
 
 void set_host_rule(int words, const char* first, const char* second)
 {
-    const auto found = std::ranges::find_if(kRuleWords, [&](const RuleWord& r) { return _stricmp(first, r.word) == 0; });
+    const auto found = std::ranges::find_if(kRuleWords, [&](const RuleWord& r) { return text::compare_caseless(first, r.word) == 0; });
     bool on = false;
     if (words < 3 || found == kRuleWords.end() || !on_off(second, &on)) {
         get_say("\\c4thugpro:\\c0 /rule nowhore|noairshuffle|noboostplant|nobuttslap|oldschool|norevertloss on|off");
@@ -1199,15 +1201,15 @@ bool handle_chat_command(const char* text)
     const bool client = (manager != nullptr) && manager->in_net_game() && !manager->get_on_server();
     constexpr size_t kLineSize = 160;
     std::array<char, kLineSize> line{};
-    if (_stricmp(command.data(), "thugpro") == 0) {
+    if (text::compare_caseless(command.data(), "thugpro") == 0) {
         say_peer_state(client);
         return true;
     }
-    const bool tod = _stricmp(command.data(), "tod") == 0;
-    const bool weather = _stricmp(command.data(), "weather") == 0;
-    const bool option = _stricmp(command.data(), "option") == 0;
-    const bool pro_set = _stricmp(command.data(), "proset") == 0;
-    const bool rule = _stricmp(command.data(), "rule") == 0;
+    const bool tod = text::compare_caseless(command.data(), "tod") == 0;
+    const bool weather = text::compare_caseless(command.data(), "weather") == 0;
+    const bool option = text::compare_caseless(command.data(), "option") == 0;
+    const bool pro_set = text::compare_caseless(command.data(), "proset") == 0;
+    const bool rule = text::compare_caseless(command.data(), "rule") == 0;
     if (!tod && !weather && !option && !pro_set && !rule) {
         return false;
     }

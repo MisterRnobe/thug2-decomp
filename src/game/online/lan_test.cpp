@@ -1,8 +1,14 @@
+#ifndef _WIN32
+#include <strings.h>
+#define _strnicmp strncasecmp
+#endif
 // Host or join a LAN game without the menus (game/online/lan_test.h).
 
 #include "game/online/lan_test.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <array>

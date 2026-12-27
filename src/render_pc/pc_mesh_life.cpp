@@ -1,3 +1,6 @@
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/world.h"
+#endif
 // The PC meshes' life cycle (sub_mesh.h): constructed, their vertex buffers made, their per-vertex colours applied, their
 // strips cleaned, destroyed; the vertex / index buffers destroyed, and all of them let go of and made again around a
 // device reset.
@@ -194,6 +197,9 @@ void MeshRef::clean_strip()
 // 0x004D5900
 void MeshRef::change_bound_sphere(std::span<const float, 3> centre_in, float radius_in)
 {
+#ifdef THUG2_IOS_LEGACY
+    mobile::bounds_changed(this);
+#endif
     core::at(centre_, 0) = core::at(centre_in, 0);
     core::at(centre_, 1) = core::at(centre_in, 1);
     core::at(centre_, 2) = core::at(centre_in, 2);

@@ -1,5 +1,6 @@
 // Contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md (PartyMod's changes in it).
 
+#include "base/core/str.h"
 #include "game/online/chat.h"
 #include "game/online/lan_test.h"
 
@@ -261,18 +262,18 @@ bool handle_chat_command(Hub* manager, const char* text)
     if (thugpro::handle_chat_command(text)) {
         return true;
     }
-    if (_stricmp(text, "/hello") == 0) {
+    if (text::compare_caseless(text, "/hello") == 0) {
         // \cN switches the text colour (N = one hex digit, a palette entry of the chat font; \c0 = normal).
         send_named_chat_message(manager, "Server", "\\c2Hello, \\c4World!");
         return true;
     }
-    if (_stricmp(text, "/colours") == 0 || _stricmp(text, "/colors") == 0) {
+    if (text::compare_caseless(text, "/colours") == 0 || text::compare_caseless(text, "/colors") == 0) {
         // Only shown here, not sent: each palette entry in its own colour, to pick codes from.
         show_local_chat_line("\\c11 \\c22 \\c33 \\c44 \\c55 \\c66 \\c77 \\c88 \\c99 \\cAA \\cBB \\cCC \\cDD "
                              "\\cEE \\cFF\\c0 (colour codes)");
         return true;
     }
-    if (_stricmp(text, "/where") == 0) {
+    if (text::compare_caseless(text, "/where") == 0) {
         // Only shown here, not sent: the level, the local skater's position and orientation, and the camera's - written
         // to thug2-decomp.log (for picking a place to show behind the main menu).
         const uint8_t level = render::current_level();
@@ -398,7 +399,7 @@ bool cfunc_send_chat_message(script::Struct* params, script::Context /*context*/
     if (!text) {
         return false;
     }
-    if (std::strlen(text) != 0 && _stricmp(text, "--EMPTY--") != 0) {
+    if (std::strlen(text) != 0 && text::compare_caseless(text, "--EMPTY--") != 0) {
         online::Hub* manager = online::net_game_state().online_hub();
         if (!online::handle_chat_command(manager, text)) {
             online::send_chat_message(manager, text);

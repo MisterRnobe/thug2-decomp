@@ -1,0 +1,44 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>THUG2 · Проверка видимости на iPad 4</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.5 system-ui;color:#172734;background:#f4f6f7;margin:auto;padding:3vw;max-width:1250px}h1{font-size:clamp(24px,4vw,48px);letter-spacing:-.04em;margin:8px 0}h2{margin:32px 0 8px}p{color:#495f70;max-width:92ch}section{display:flex;flex-wrap:wrap;gap:12px}article{flex:1;background:#183345;color:#daefef;border-radius:10px;padding:18px;min-width:195px}strong{font-size:27px;color:white;display:block;font-variant-numeric:tabular-nums}table{width:100%;border-collapse:collapse;white-space:nowrap;background:white;font-size:14px;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #e6eaed;padding:9px 11px}th{background:#e5ecef;position:sticky;top:0;z-index:2}td:first-child,th:first-child{text-align:left}.scroll{overflow:auto;max-height:70vh;border-radius:10px}input,select,button{padding:9px 12px;border:1px solid #b5c3c9;border-radius:7px;font:inherit;background:white}button{cursor:pointer}form{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}tr:hover{background:#edfcff}.bad{color:#ae3018;background:#ffede7}.warn{color:#9e6100;background:#fff2d6}.good{color:#007361;background:#e8f7ed}small{color:#527083;letter-spacing:.08em}a{color:#126079}#maps tr{cursor:pointer}details{margin-top:14px}summary{cursor:pointer}
+</style>
+<small>THUG2　 /　 IPAD 4　 /　 2048 × 1536</small>
+<h1>Видимость статического мира</h1>
+<p>По одному парному заезду на участок. В обоих вариантах отключены отрисовка частиц, поздний проход мира и discard. Тест использует PVS, AABB и NEON без обхода BVH. Частота вывода ограничена примерно 60 кадрами в секунду.</p>
+<section id="cards"></section>
+<div id="repeat" hidden><h2>Повторные заезды</h2><p>Четыре пары на каждую выбранную точку с чередованием порядка. В таблице приведены медианы FPS сопоставимых заездов и отдельные результаты после оптимизации. Эти замеры не входят в общий итог.</p><div class="scroll" id="repeats"></div><a href="../retest/run/repeats.csv">Повторные замеры CSV</a></div>
+<h2>Карты</h2><p>Нажми на строку для выбора карты. В средние входят сопоставимые пары. p95 показывает время, за которое успели отрисовать 95% кадров. В колонке PVS указана доля попаданий в таблицу.</p>
+<div class="scroll" id="maps"></div>
+<h2 id="heading">Участки</h2>
+<form onsubmit="return false"><select id="city"><option value="">Все карты</option></select><select id="filter"><option value="">Все участки</option><option value="55">Ниже 55 FPS</option><option value="50">Ниже 50 FPS</option><option value="24">p95 выше 24 мс</option><option value="excluded">Исключённые</option></select><input id="query" placeholder="Поиск по названию"><button type="reset">Сбросить</button></form>
+<div class="scroll" id="legs"></div>
+<p>Участки отсортированы от медленных к быстрым. В последнем столбце указана точка телепорта и угол камеры. Если разница между началами или концами заездов больше 2 м, пара исключается. Движение менее метра может означать упор в препятствие.</p>
+<details><summary id="status"></summary><p>В каждой сцене сравниваем RGB с контрольным кадром. Повтор и возврат показывают нестабильность самой сцены. Столбец «Сильные» учитывает отличия более 8 уровней хотя бы в одном канале.</p><div class="scroll" id="checks"></div></details>
+<p><a href="summary.csv">Сводка CSV</a>　<a href="pairs.csv">Все участки CSV</a>　<a href="checks.csv">Проверки RGB</a></p>
+<script>
+const [maps,legs,checks,repeats]=/*DATA*/;
+const el=id=>document.getElementById(id), total=maps.at(-1),fmt=v=>String(v).replaceAll('.',',');
+function cell(row,v,cls=''){let c=row.insertCell();c.textContent=fmt(v);c.className=cls}
+function table(id,heads,rows,fn){const t=document.createElement('table'),h=t.createTHead().insertRow();for(let title of heads){let a=document.createElement('th');a.textContent=title;h.append(a)}const b=t.createTBody();rows.forEach(x=>fn(b.insertRow(),x));el(id).replaceChildren(t)}
+const color=n=>n<50?'bad':n<55?'warn':'good';
+for(let [name,v] of [['Сопоставимые пары',total.matched+' / '+total.total],['Средний FPS',total.base+' → '+total.opt],['Ниже 55 FPS',total.under55_before+' → '+total.under55_after],['p95, мс',total.base95+' → '+total.opt95]]){
+const a=document.createElement('article');a.textContent=name;const s=document.createElement('strong');s.textContent=v.replaceAll('.',',');a.append(s);el('cards').append(a)}
+if(repeats.length){
+el('repeat').hidden=false;
+table('repeats',['Карта','Точка','Пары','До','После','Ниже 55','FPS после по заездам'],repeats,(r,x)=>{
+cell(r,x.city);cell(r,x.name);cell(r,x.matched+'/4');cell(r,x.base||'—');cell(r,x.opt||'—',x.opt?color(+x.opt):'warn');cell(r,x.under55);cell(r,x.samples||'—')})}
+table('maps',['Карта','Пары','FPS до','FPS после','Δ FPS','p95 до','p95 после','<55 до','<55 после','PVS %','Вызовы до','После'],maps,(r,x)=>{
+if(x.city!='All')el('city').add(new Option(x.city,x.city));
+r.onclick=()=>{el('city').value=x.city=='All'?'':x.city;render();el('heading').scrollIntoView()};
+cell(r,x.city=='All'?'Итого':x.city);cell(r,x.matched+'/'+x.total);cell(r,x.base);cell(r,x.opt,color(+x.opt));for(let k of ['delta','base95','opt95','under55_before','under55_after','hit_pct','calls0','calls1'])cell(r,x[k])});
+function render(){
+let f=el('filter').value,c=el('city').value,q=el('query').value.toLowerCase();
+let a=legs.filter(x=>(!c||x.city==c)&&x.name.toLowerCase().includes(q)&&(!f||(f=='excluded'?x.fps_ok=='0':f=='24'?x.opt95>24:+x.opt<+f))).sort((a,b)=>a.opt-b.opt);
+el('heading').textContent='Участки · '+a.length;
+table('legs',['Карта','Точка','FPS до','После','Δ FPS','p95 до','После','Вызовы до','После','Путь, м','Разница, м','x y z угол'],a,(r,x)=>{
+cell(r,x.city+(x.fps_ok=='0'?' ×':''),x.fps_ok=='0'?'warn':'');cell(r,x.name);cell(r,x.base);cell(r,x.opt,color(+x.opt));for(let k of ['delta','base95','opt95','calls0','calls1','move_m','gap_m','route'])cell(r,x[k])})}
+document.querySelector('form').oninput=render;document.querySelector('form').onreset=()=>setTimeout(render);render();
+el('status').textContent='Кадры с попаданием в PVS и точным совпадением · '+checks.filter(x=>+x.omit===0&&!+x.repeat&&!+x.restore&&+x.hits===2&&!+x.errors).length+' из '+checks.length;
+table('checks',['Карта','Камера','Повтор','Различия','Сильные','Возврат','Попадания','Ошибки'],checks,(r,x)=>{for(let k of ['city','pose','repeat','omit','omit_over8','restore','hits','errors'])cell(r,x[k],k=='omit'&&+x[k]?'bad':'')})
+</script></html>

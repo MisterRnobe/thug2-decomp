@@ -1,6 +1,15 @@
 #include "platform/run_log.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#include <io.h>
+#include <share.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+#include <chrono>
 #include <string_view>
 
 #include <atomic>
@@ -17,8 +26,6 @@
 #include <utility>
 #include <vector>
 
-#include <io.h>
-#include <share.h>
 #include <array>
 #include <cstddef>
 
@@ -42,8 +49,10 @@ struct RunLogState {
     bool console_ = false;
     // NOT ORIGINAL - the log file's full path and its name without ".log" (thug2-decomp, thug2-decomp-2...): kept at
     // log_open for log_keep_crash_copy, which mustn't allocate.
+#ifdef _WIN32
     std::array<char, MAX_PATH> path_{};
     std::array<char, MAX_PATH> stem_{};
+#endif
 };
 
 RunLogState& run_log_state()
@@ -161,13 +170,18 @@ std::array<std::atomic<void (*)(const char*)>, kMoreListeners>& more_listeners()
 
 std::string game_folder_path(const char* file_name)
 {
-    // (the exe's path at any length - a folder deeper than MAX_PATH was cut off, and the ini read from a wrong place;
-    // UTF-8 - round EDUI: a folder named outside the system's code page was read as question marks)
-    std::string path = platform::module_file(nullptr);
-    if (const size_t slash = path.rfind('\\'); slash != std::string::npos) {
-        path.resize(slash + 1);
+#ifdef _WIN32
+    std::array<char, MAX_PATH> path{};
+    GetModuleFileNameA(nullptr, path.data(), MAX_PATH);
+    if (const size_t slash = std::string_view(path.data()).rfind('\\'); slash != std::string_view::npos) {
+        core::at(path, slash + 1) = '\0';
     }
-    return path + file_name;
+    return std::string(path.data()) + file_name;
+#else
+    std::string path(file_name);
+    std::replace(path.begin(), path.end(), '\\', '/');
+    return build_info::executable_directory() + path;
+#endif
 }
 
 int config_int(const char* section, const char* key, int fallback)
@@ -183,6 +197,7 @@ std::string config_text(const char* section, const char* key, const char* fallba
     return text.data();
 }
 
+#ifdef _WIN32
 bool config_set_int(const char* section, const char* key, int value)
 {
     std::array<char, kNumberTextSize> text{};
@@ -218,6 +233,8 @@ bool config_set_text(const char* section, const char* key, const char* value)
     return written;
 }
 
+#endif
+
 namespace {
 
 // NOT ORIGINAL - the earlier runs' logs are kept: a run starting moves <stem>.log to <stem>.prev.log, that one to
@@ -235,6 +252,7 @@ std::string kept_log_path(const std::string& stem, int age)
 }
 
 // Whether another process (another copy of the game - allow_multiple_instances) has the file open for writing.
+#ifdef _WIN32
 bool log_in_use(const std::string& path)
 {
     HANDLE file = CreateFileW(platform::wide(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -246,28 +264,52 @@ bool log_in_use(const std::string& path)
     return false;
 }
 
+#endif
+
 // The log `stem` names opened for this run, the earlier ones moved down a place first; false when another copy of the
 // game writes it.
 bool open_log(const std::string& stem)
 {
     const std::string path = kept_log_path(stem, 0);
+#ifdef _WIN32
     if (log_in_use(path)) {
         return false;
     }
+#else
+    // Keep ownership across rotation and until process exit.
+    int lock = open((stem + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lock < 0) {
+        return false;
+    }
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        close(lock);
+        return false;
+    }
+#endif
     for (int age = kKeptLogs; age > 0; --age) {
-        MoveFileExW(platform::wide(kept_log_path(stem, age - 1)).c_str(), platform::wide(kept_log_path(stem, age)).c_str(),
-                    MOVEFILE_REPLACE_EXISTING);
+#ifdef _WIN32
+        MoveFileExA(kept_log_path(stem, age - 1).c_str(), kept_log_path(stem, age).c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+        std::rename(kept_log_path(stem, age - 1).c_str(), kept_log_path(stem, age).c_str());
+#endif
     }
     // (others may read it while it's written - not write it: a second copy of the game takes the next name)
-    // (round FASTBOOT: N, not inherited - NVIDIA's NGX starts its updater's processes from ours, which held the log for
-    // seconds after the game had ended: one started again meanwhile took it for another copy's)
-    FILE* log = platform::open_file(path.c_str(), "wN", _SH_DENYWR);
+#ifdef _WIN32
+    FILE* log = _fsopen(path.c_str(), "w", _SH_DENYWR);
+#else
+    FILE* log = std::fopen(path.c_str(), "w");
+    if (!log) {
+        close(lock);
+    }
+#endif
     if (!log) {
         return false;
     }
     run_log_state().log_ = log;
+#ifdef _WIN32
     text::format_to(run_log_state().path_, "%s", path.c_str());
     text::format_to(run_log_state().stem_, "%s", stem.c_str());
+#endif
     return true;
 }
 
@@ -287,14 +329,19 @@ void log_open()
         std::thread(log_writer).detach();
     }
     // (crashes, CRT reports, run-time check failures... logged, the process ended, never a dialog - platform/crash.h)
+#ifdef _WIN32
     install_crash_handling(false);
+#endif
 }
 
+#ifdef _WIN32
 void* log_file_handle()
 {
     return run_log_state().log_ ? core::at_address<void>(_get_osfhandle(_fileno(run_log_state().log_)))
                                 : INVALID_HANDLE_VALUE;
 }
+
+#endif
 
 void log_line(const char* line)
 {
@@ -347,18 +394,25 @@ void log_flush()
             queue.file_mutex_.unlock();
             return;
         }
-        Sleep(10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 
 void log_flush_to_disk()
 {
     log_flush();
+#ifdef _WIN32
     if (void* const handle = log_file_handle(); handle != INVALID_HANDLE_VALUE) {
         FlushFileBuffers(static_cast<HANDLE>(handle));
     }
+#else
+    if (FILE* file = run_log_state().log_) {
+        fsync(fileno(file));
+    }
+#endif
 }
 
+#ifdef _WIN32
 void log_keep_crash_copy()
 {
     RunLogState& state = run_log_state();
@@ -419,6 +473,8 @@ void log_keep_crash_copy()
     }
     CloseHandle(copy);
 }
+
+#endif
 
 void set_log_listener(void (*listener)(const char* line)) { stored_listener() = listener; }
 

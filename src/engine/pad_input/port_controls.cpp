@@ -4,6 +4,7 @@
 #include "engine/pad_input/port_controls.h"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -21,7 +22,10 @@
 #include "engine/gfx/view_cam.h"
 #include "engine/gfx/view_setup.h"
 #include "engine/pad_input/options_state.h"
+#ifdef _WIN32
+#include <windows.h>
 #include "platform/registry.h"
+#endif
 
 THUG2_MSVC_WARNING(disable : 4996) // (wcscpy: the original's own, into its fixed buffers)
 
@@ -79,14 +83,15 @@ bool any_binding(std::span<const int32_t, kBindings> controls)
     return std::ranges::any_of(controls, [](int32_t control) { return control != -1; });
 }
 
+#ifdef _WIN32
 // "pad<n>": a GUID as text - XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX - parsed digit group by digit group: the
 // fourth group's last four digits are copied out first (the group runs on into the last one otherwise). A
 // single character (or none) gives the zero GUID.
-GUID parse_joystick_guid(const char* text, DWORD size)
+std::array<uint8_t, 16> parse_joystick_guid(const char* text, DWORD size)
 {
     GUID guid{};
     if (size <= 1) {
-        return guid;
+        return std::bit_cast<std::array<uint8_t, 16>>(guid);
     }
     std::string_view cursor(text, size);
     auto skip = [&cursor](std::size_t count) { cursor.remove_prefix(std::min(count, cursor.size())); };
@@ -110,7 +115,7 @@ GUID parse_joystick_guid(const char* text, DWORD size)
     guid.Data4[kGuidNode3] = static_cast<uint8_t>(value >> kByte2Shift);
     guid.Data4[kGuidNode4] = static_cast<uint8_t>(value >> kByte1Shift);
     guid.Data4[kGuidNode5] = static_cast<uint8_t>(value);
-    return guid;
+    return std::bit_cast<std::array<uint8_t, 16>>(guid);
 }
 
 // "distance": 1-100, the clipping distance from it; anything above 100 is none.
@@ -124,6 +129,8 @@ void place_at_range(uint32_t distance)
             static_cast<int32_t>((static_cast<double>(distance) * kDrawDistanceStep) + kDrawDistanceBase));
     }
 }
+
+#endif
 
 struct KeyNameEntry {
     uint8_t code;
@@ -190,6 +197,7 @@ uint32_t parse_hex(std::string_view& cursor)
 }
 
 // 0x005F34D0
+#ifdef _WIN32
 void load_registry_options(const char* key)
 {
     HKEY options = nullptr;
@@ -268,6 +276,7 @@ void load_registry_options(const char* key)
     }
     RegCloseKey(options);
 }
+#endif
 
 // 0x005F3BF0
 wchar_t* set_key_name(int code, const wchar_t* name) { return std::wcscpy(core::at(key_names(), code).data(), name); }

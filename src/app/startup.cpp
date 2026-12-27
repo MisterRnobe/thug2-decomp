@@ -5,7 +5,11 @@
 #include "app/extensions.h"
 #include "engine/ext/extension.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <SDL3/SDL_video.h>
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -122,7 +126,11 @@ int game_main(int argc, char** argv)
     if (argc == 2 && std::strcmp(core::at(args, 1), "demo") == 0) {
         demo_mode() = true; // demo mode
     }
+#ifdef _WIN32
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+#elif defined(__APPLE__)
+    SDL_DisableScreenSaver();
+#endif
     maths::seed_random(kInitialRandomSeed);
     maths::fill_sine_table();
 
@@ -159,10 +167,13 @@ int game_main(int argc, char** argv)
         // editor's LevelEditor_Start..., CREATE 100% CAS's Career100_Apply..., TeleportSkaterStanding, ThawBmx_...,
         // the new front end's pause items) registered after the game's own.
         // Original behaviour: only the game's table (0x0067F3A0) and its member functions are registered.
+#ifdef _WIN32
         app::register_added_script_commands();
+#endif
         startup_timeline::mark("the script system made - the boot scripts load"); // (not original: round FEHOME3)
         script::load_boot_script_files();
         startup_timeline::mark("the boot scripts loaded"); // (not original: round FEHOME3)
+
 
         memory::push_mem_profile("Game Singletons");
         objects::PathManager::sole();

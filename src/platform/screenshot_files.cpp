@@ -117,20 +117,6 @@ std::string pick_name(const std::string& stem, const std::function<bool(const st
     return {};
 }
 
-int get_bytes_per_pixel(PixelFormat format)
-{
-    switch (format) {
-    case PixelFormat::kX8r8g8b8:
-    case PixelFormat::kA8r8g8b8:
-        return 4;
-    case PixelFormat::kR5g6b5:
-    case PixelFormat::kX1r5g5b5:
-        return 2;
-    default:
-        return 0;
-    }
-}
-
 const char* format_name(PixelFormat format)
 {
     switch (format) {

@@ -311,15 +311,25 @@ bool PedestrianBrainModule::avoid_peds()
     if (count <= 0) {
         return false;
     }
+    const GameEntity* me = entity();
+    const maths::X87 max_y = script::fetch_float(kMaxYDistance);
     for (int k = 0; k < count; ++k) {
         const SharedRef<Entity>* slot = &core::at(slots, k);
         auto* other = core::down_cast<GameEntity>(slot->get_pull());
-        if (!other || other == entity()) {
+        if (!other || other == me) {
             continue;
         }
-        const maths::X87 max_y = script::fetch_float(kMaxYDistance);
-        const GameEntity* me = entity();
-        if (maths::x87fn::fabs(maths::X87(me->at_point().y) - other->at_point().y) > max_y) {
+        // Reject distant neighbours before fetching their transforms and motion.
+        const maths::X87 dx = maths::X87(other->at_point().x) - me->at_point().x;
+        if (maths::x87fn::fabs(dx) > range) {
+            continue;
+        }
+        const maths::X87 dz = maths::X87(other->at_point().z) - me->at_point().z;
+        if (maths::x87fn::fabs(dz) > range) {
+            continue;
+        }
+        const maths::X87 dy = maths::X87(other->at_point().y) - me->at_point().y;
+        if (maths::x87fn::fabs(dy) > max_y) {
             continue;
         }
         const maths::Vec4& other_at = core::at(other->display_matrix().row, 2);
@@ -328,25 +338,18 @@ bool PedestrianBrainModule::avoid_peds()
         auto heading_dot = static_cast<float>(dot);
         if (dot <= 0.0) {
             // Heading the other way: only one ahead.
-            const maths::X87 dx = maths::X87(other->at_point().x) - me->at_point().x;
-            const maths::X87 dy = maths::X87(other->at_point().y) - me->at_point().y;
-            const maths::X87 dz = maths::X87(other->at_point().z) - me->at_point().z;
             const maths::X87 ahead = ((maths::X87(at.z) * dz) + (maths::X87(at.y) * dy)) +
                                  (maths::X87(at.x) * dx);
             if (ahead <= 0.0) {
                 continue;
             }
         }
-        const KinematicsModule* other_motion = get_motion(other);
-        if (heading_dot > 0.0F && other_motion->path_max_speed() >= motion->path_max_speed()) {
-            continue;
-        }
-        const maths::X87 dx = maths::X87(entity()->at_point().x) - other->at_point().x;
-        const maths::X87 dy = maths::X87(entity()->at_point().y) - other->at_point().y;
-        const maths::X87 dz = maths::X87(entity()->at_point().z) - other->at_point().z;
         const maths::X87 distance = maths::x87fn::sqrt(((dz * dz) + (dy * dy)) + (dx * dx));
         auto distance_f = static_cast<float>(distance);
         if (!(distance <= range)) {
+            continue;
+        }
+        if (heading_dot > 0.0F && get_motion(other)->path_max_speed() >= motion->path_max_speed()) {
             continue;
         }
         const maths::X87 other_length = maths::x87fn::sqrt(

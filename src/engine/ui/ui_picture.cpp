@@ -14,7 +14,7 @@
 #include "base/core/checked_index.h"
 #include "engine/file/file_load.h"
 #include "engine/ui/ui_backend.h"
-#include "platform/platform_system.h"
+#include "formats/image_format.h"
 
 namespace frontend::ui_backend {
 
@@ -142,10 +142,7 @@ Picture load(const std::string& name, int shrink, const TexelRule& rule)
     std::span<const uint8_t> rows_data = texels;
     if (powers) {
         plain.resize(count * (bits / kBitsPerByte));
-        os_layer::unswizzle(plain, texels.first(plain.size()),
-                            {.width = static_cast<int>(width),
-                             .height = static_cast<int>(height),
-                             .bytes_per_texel_ = bits / kBitsPerByte});
+        image_format::unswizzle(plain, texels.first(plain.size()), width, height, bits / kBitsPerByte);
         rows_data = plain;
     }
     std::vector<uint8_t> bgra(count * kTexelBytes);

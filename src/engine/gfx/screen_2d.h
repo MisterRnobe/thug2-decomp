@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 
 #include "engine/gfx/engine_text.h"
 #include "engine/gfx/font.h"
@@ -46,7 +47,7 @@ public:
     [[nodiscard]] ScreenWindow* free_windows() const { return free_windows_; }
     void set_free_windows(ScreenWindow* value) { free_windows_ = value; }
     int& gradient_width() { return gradient_width_; }
-    void*& screen_mutex() { return screen_mutex_; }
+    std::recursive_mutex& screen_mutex() { return screen_mutex_; }
     float& tick_seconds() { return tick_seconds_; }
     [[nodiscard]] float elapsed_seconds() const { return elapsed_seconds_; }
     void set_elapsed_seconds(float value) { elapsed_seconds_ = value; }
@@ -79,7 +80,7 @@ private:
 
     // The loading bar (loading_bar.cpp).
     int gradient_width_{};
-    void* screen_mutex_{}; // the loading screen's lock (a HANDLE), held while it is drawn
+    std::recursive_mutex screen_mutex_;
     float tick_seconds_{};
     float elapsed_seconds_{};
     float total_seconds_{};

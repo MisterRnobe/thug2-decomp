@@ -1,7 +1,6 @@
 // NOT ORIGINAL - the loading screen kept over a level's first frames (load_cover.h).
 #include "render_pc/load_cover.h"
 
-#include <windows.h>
 
 #include <algorithm>
 #include <chrono>
@@ -95,8 +94,12 @@ double seconds_since(Clock::time_point then) { return std::chrono::duration<doub
 // [features] board_wipe: 0 none, 1 any of the boards, 2 and up one of them.
 int wipe_setting()
 {
+#ifdef __APPLE__
+    return 0; // No Win32 layered windows on Apple platforms.
+#else
     static build_info::LiveInt setting{"features", "board_wipe", 1};
     return setting.get();
+#endif
 }
 std::optional<board_wipe::Board> only_board()
 {
@@ -385,7 +388,7 @@ bool frame_covered()
 void draw_cover()
 {
     Cover& own = cover();
-    WaitForSingleObject(screen_2d().screen_mutex(), INFINITE);
+    std::lock_guard lock(render::screen_2d().screen_mutex());
     if (own.blank) {
         gpu().clear(0, nullptr, gpu_value::kClearTarget, 0, 1.0F, 0);
     } else {
@@ -402,7 +405,6 @@ void draw_cover()
     if (!melting) {
         gfx::loading_console::draw_panel();
     }
-    ReleaseMutex(screen_2d().screen_mutex());
     // (the cover's own draws are not the frame's: the next frame is measured from here)
     own.pipelines_before = gpu().pipelines_made();
 }

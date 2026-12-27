@@ -2,6 +2,7 @@
 
 #include "platform/process_flags.h"
 
+#include <atomic>
 #include <string>
 
 namespace sys {
@@ -20,9 +21,9 @@ bool& stored_joining_internet_game()
     return joining_internet_game;
 }
 
-bool& stored_app_active()
+std::atomic<bool>& stored_app_active()
 {
-    static bool app_active{};
+    static std::atomic<bool> app_active{};
     return app_active;
 }
 

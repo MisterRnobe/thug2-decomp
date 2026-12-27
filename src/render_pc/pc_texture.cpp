@@ -331,6 +331,9 @@ bool PcTexture::create_image(checksums::Name texture_name, ImageFormat image_for
 // 0x004C86A0
 bool PcTexture::copy_from(const BitmapTexture* source_texture)
 {
+    // A failed loose-file load may still return a wrapper without an image.
+    // Validate it before releasing the model's existing texture.
+    if (!source_texture) return false;
     const auto* source = core::down_cast<const PcTexture>(source_texture);
     const TextureRef* from = source->get_texture();
     // NOT ORIGINAL - (round T1BEGIN) a source without an image - a file that didn't load - copies nothing and keeps this

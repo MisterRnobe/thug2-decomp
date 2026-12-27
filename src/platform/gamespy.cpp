@@ -3,6 +3,7 @@
 // was built with: docs/gamespy.md).
 
 #include "platform/gamespy.h"
+#include "platform/run_log.h"
 #include "base/core/compiler.h"
 
 #include <cctype>
@@ -29,23 +30,6 @@ constexpr std::size_t kMasterServerSize = 128;
 constexpr std::size_t kNatNegotiateSize = 96;
 constexpr int kHostHashMultiplier = 1664117991; // the game name's hash (multiplied by its negative) picks the master
 constexpr int kMasterServerCount = 20;
-
-void fix_nick(char* new_nick, const char* old_nick)
-{
-    static const auto kValid = std::to_array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789[]\\`_^{|}-");
-    const std::string_view old_text(old_nick);
-    // (the new nick is at most one longer, and ends with its NUL: the caller's buffer holds that, as the original's did)
-    const std::span<char> out(new_nick, old_text.size() + 2);
-    size_t at = 0;
-    const char first = old_text.empty() ? '\0' : old_text.front();
-    if ((std::isdigit(static_cast<unsigned char>(first)) != 0) || first == '-') {
-        core::at(out, at++) = '_';
-    }
-    for (const char character : old_text) {
-        core::at(out, at++) = std::strchr(kValid.data(), character) ? character : '_';
-    }
-    core::at(out, at) = '\0';
-}
 
 } // namespace game_spy
 
@@ -82,7 +66,11 @@ extern char* Matchup3Hostname; // (natneg.c; natneg.h declares only the first tw
 static_assert(sizeof(PEERCallbacks) == sizeof(game_spy::PeerCallbacks), "PEERCallbacks: 28 callbacks + param");
 static_assert(sizeof(GPBuddyStatus) == game_spy::kGpBuddyStatusSize, "GPBuddyStatus with quietModeFlags");
 // The game keeps a socket as Winsock's SOCKET value: pointer-sized (net::SocketId - 32 bits on x86, 64 on x64).
+#ifdef __APPLE__
+static_assert(std::is_same_v<SOCKET, int>);
+#else
 static_assert(sizeof(SOCKET) == sizeof(uintptr_t), "SOCKET: pointer-sized");
+#endif
 // GP's callback arguments as the game reads them through its own records (game/online/buddy_man.cpp: ints, then the
 // message pointer) - the same offsets on either build.
 static_assert(offsetof(GPErrorArg, errorCode) == sizeof(int) && offsetof(GPConnectResponseArg, profile) == sizeof(int));
@@ -198,6 +186,7 @@ void start_available_check(const char* game_name)
 {
     // (the override is a whole host name: made for each check - the online service also checks "mototrax")
     text::format_to(GSIACHostname, "%s.available.%s", game_name, stored_domain().data());
+    get_log("GameSpy: checking %s", GSIACHostname);
     GSIStartAvailableCheck(game_name);
 }
 int available_check_think() { return static_cast<int>(GSIAvailableCheckThink()); }
@@ -287,11 +276,39 @@ std::deque<int>& nat_user_words()
     return words.get();
 }
 
+// The game's IPv4 record has a 16-bit family followed by the network-order port and IP.
+static_assert(sizeof(sockaddr_in) == 16 && offsetof(sockaddr_in, sin_port) == 2 &&
+              offsetof(sockaddr_in, sin_addr) == 4);
+
+sockaddr_in native_address(const void* game_address)
+{
+    sockaddr_in native{};
+    if (game_address) {
+        std::memcpy(&native, game_address, sizeof(native));
+#ifdef __APPLE__
+        native.sin_len = sizeof(native);
+        native.sin_family = AF_INET;
+#endif
+    }
+    return native;
+}
+
 // The SDK's completion callback: the user data back to the integer it points to.
 void nat_completed_relay(NegotiateResult result, SOCKET socket, sockaddr_in* address, void* user_data)
 {
     if (nat_completed()) {
-        nat_completed()(static_cast<int>(result), static_cast<uintptr_t>(socket), address,
+        const void* game_address = address;
+#ifdef __APPLE__
+        // Darwin uses the first byte for sin_len. The game expects a 16-bit address family.
+        auto converted = sockaddr_in{};
+        if (address) {
+            converted = *address;
+            const uint16_t family = address->sin_family;
+            std::memcpy(&converted, &family, sizeof(family));
+            game_address = &converted;
+        }
+#endif
+        nat_completed()(static_cast<int>(result), static_cast<uintptr_t>(socket), game_address,
                         *static_cast<const int*>(user_data));
     }
 }
@@ -401,7 +418,8 @@ uint32_t peer_get_private_ip(void* peer) { return peerGetPrivateIP(peer); }
 void peer_set_quiet_mode(void* peer, int quiet) { peerSetQuietMode(peer, static_cast<PEERBool>(quiet)); }
 void peer_parse_query(void* peer, char* query, int length, void* sender)
 {
-    peerParseQuery(peer, query, length, static_cast<sockaddr*>(sender));
+    auto native = native_address(sender);
+    peerParseQuery(peer, query, length, sender ? reinterpret_cast<sockaddr*>(&native) : nullptr);
 }
 void peer_send_nat_negotiate_cookie(void* peer, uint32_t ip, int port, int cookie)
 {

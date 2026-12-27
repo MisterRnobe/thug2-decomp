@@ -84,7 +84,7 @@ int load_stream_file(uint32_t key, const char* path, FileSpan file_span)
     uint32_t longest = 0;
     for (int i = 0; i < kStreamFiles; ++i) {
         CachedStreamFile& file = core::at(stream_files(), i);
-        if (file.key == key) {
+        if (file.data && file.key == key) {
             file.last_use_ = now;
             ++file.users;
             return i;
@@ -104,25 +104,27 @@ int load_stream_file(uint32_t key, const char* path, FileSpan file_span)
     if (!in) {
         return -1;
     }
-    CachedStreamFile& file = core::at(stream_files(), slot);
-    if (file.data) {
-        get_crt_free(memory::owned_element(file.data)); // (each slot's own)
-    }
-    ++file.users;
-    file.data = nullptr;
-    file.last_use_ = stream_file_uses();
-    crt_fseek(in, offset, SEEK_SET);
-    gsl::owner<void*> block = get_crt_malloc(size);
-    file.data = block;
-    crt_fread(file.data, size, 1, in);
-    file.key = key;
+    auto* block = static_cast<uint8_t*>(get_crt_malloc(size));
+    const bool read = block && size >= 8 && crt_fseek(in, offset, SEEK_SET) == 0 &&
+                      crt_fread(block, size, 1, in) == 1;
     crt_fclose(in);
+    uint32_t payload_size = 0;
+    if (read) {
+        std::memcpy(&payload_size, block + 4, sizeof(payload_size));
+    }
+    if (!read || payload_size > size - 8) {
+        get_crt_free(block);
+        return -1;
+    }
+    CachedStreamFile& file = core::at(stream_files(), slot);
+    get_crt_free(memory::owned_element(file.data));
+    file = {.key = key, .data = block, .last_use_ = now, .users = 1};
     return slot;
 }
 
 // 0x00452C00
 BinkStream::BinkStream(bool unknown19, int plays)
-    : async_ctl_(static_cast<OVERLAPPED*>(next_stream_buffer())), unknown19_(unknown19), plays_(plays)
+    : async_ctl_(static_cast<StreamReadControl*>(next_stream_buffer())), unknown19_(unknown19), plays_(plays)
 {
     core::at(status_words_, kStatusWordAt58) = 0; // (+0x58)
 }
@@ -140,16 +142,14 @@ long BinkStream::unseal(uint32_t key, const char* path, long offset, size_t size
     if (slot < 0) {
         return kInvalidArg;
     }
+    wad_entry_ = slot;
     const void* data = core::at(stream_files(), slot).data;
-    media::MovieHeader* bink = media::movie().open(data, kBinkFromMemory);
+    media::MovieHeader* bink = media::movie().open_stream(data, kBinkFromMemory, key);
     bink_ = bink;
     if (!bink) {
         return kInvalidArg;
     }
     media::movie().set_video_on_off(bink, 0);
-    // (the file's first four bytes, "BIKi" - all the original keeps of where it was opened from: tick_frame)
-    std::memcpy(from_where_.data(), core::at(stream_files(), slot).data, sizeof(uint32_t));
-    wad_entry_ = slot;
     from_memory_ = true;
     return 0;
 }

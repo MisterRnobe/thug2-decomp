@@ -1,3 +1,10 @@
+#include <unordered_map>
+#include <vector>
+#include "platform/ipad_sim.h"
+#include "platform/ipad_algorithm_audit.h"
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // GameObjects::GameEntity - the object made of components (skaters, peds, cars, level objects) - and the base of its
 // components, GameObjects::ObjectModule (entity.h). From the disassembly of 0x0045D720-0x0045EE20 (methods __thiscall,
 // RET n = 4 * arguments; the member functions scripts call are entries of the table at 0x00683268, filled in by
@@ -35,6 +42,27 @@
 #include "base/maths/x87.h"
 
 namespace objects {
+#if defined(THUG2_IOS_LEGACY) && !defined(IPAD_ALGORITHM_AUDIT)
+#define IPAD_ACTIVE_MODULES
+namespace {
+// Keep the original 32-bit entity layout. References survive a nested tick's rehash.
+struct ActiveModules {
+    std::vector<ObjectModule*> list;
+    bool dirty = true;
+    bool walking = false;
+};
+auto& activeModules()
+{
+    static auto* table = new std::unordered_map<GameEntity*, ActiveModules>;
+    return *table;
+}
+void invalidateModules(GameEntity* owner)
+{
+    auto& table = activeModules();
+    if (auto it = table.find(owner); it != table.end()) it->second.dirty = true;
+}
+}
+#endif
 
 using maths::X87;
 
@@ -218,6 +246,9 @@ void ObjectModule::tick_frame() { hold_off(true); }
 // 0x0045D760
 void ObjectModule::hold_off(bool suspend)
 {
+#ifdef IPAD_ACTIVE_MODULES
+    if (entity_ && suspend != ((flag_bits_ & kComponentFlagSuspended) != 0U)) invalidateModules(entity_);
+#endif
     if (suspend) {
         flag_bits_ |= kComponentFlagSuspended;
     } else {
@@ -252,6 +283,9 @@ GameEntity::GameEntity()
 // 0x0045D890
 GameEntity::~GameEntity()
 {
+#ifdef IPAD_ACTIVE_MODULES
+    activeModules().erase(this);
+#endif
     composite_flags_ |= kCompositeFlagDestroying;
     while (attached_modules_) {
         gsl::owner<ObjectModule*> component = memory::owned_element(attached_modules_); // (the list's)
@@ -350,6 +384,9 @@ void GameEntity::mark_first_update(FirstUpdate first)
 // 0x0045D920
 void GameEntity::tick_frame()
 {
+#ifdef IPAD_ALGORITHM_AUDIT
+    ipad_audit::add(ipad_audit::entities);
+#endif
     if ((composite_flags_ & kCompositeFlagPaused) != 0U) {
         return;
     }
@@ -391,14 +428,62 @@ void GameEntity::tick_frame()
             if ((object_flags() & kObjectFlagDead) != 0U) {
                 return;
             }
-            own_update();
+#ifdef IPAD_TICK_PROFILE
+        ipad_tick::measureComponent(0, [this] { own_update(); });
+#else
+        own_update();
+#endif
         }
     }
-    for (ObjectModule* component = attached_modules_; component; component = component->following()) {
+    ObjectModule* remaining = attached_modules_;
+#ifdef IPAD_ACTIVE_MODULES
+    if (ipad_sim::enabled && remaining
+#ifdef IPAD_TICK_PROFILE
+        && !ipad_tick::sampleComponents
+#endif
+    ) {
+        auto& cache = activeModules()[this];
+        if (!cache.walking) {
+            if (cache.dirty) {
+                cache.list.clear();
+                for (auto* m = remaining; m; m = m->following())
+                    if (!(m->flag_bits() & kComponentFlagSuspended)) cache.list.push_back(m);
+                cache.dirty = false;
+            }
+            remaining = nullptr;
+            cache.walking = true;
+            for (auto* m : cache.list) {
+                m->tick_frame();
+                if (object_flags() & kObjectFlagDead) break;
+                // A wake, suspension or attachment must affect this very frame.
+                if (cache.dirty) {
+                    remaining = m->following();
+                    break;
+                }
+            }
+            cache.walking = false;
+        }
+    }
+#endif
+    for (ObjectModule* component = remaining; component; component = component->following()) {
+#ifdef IPAD_ALGORITHM_AUDIT
+        ipad_audit::add(ipad_audit::modules);
+#endif
         if ((component->flag_bits() & kComponentFlagSuspended) != 0U) {
+#ifdef IPAD_TICK_PROFILE
+#ifdef IPAD_ALGORITHM_AUDIT
+            ipad_audit::add(ipad_audit::skipped);
+#endif
+            if (ipad_tick::sampleComponents)
+                ++ipad_tick::components[component->kind_tag()].suspended;
+#endif
             continue;
         }
+#ifdef IPAD_TICK_PROFILE
+        ipad_tick::measureComponent(component->kind_tag(), [component] { component->tick_frame(); });
+#else
         component->tick_frame();
+#endif
         if ((object_flags() & kObjectFlagDead) != 0U) {
             break;
         }
@@ -494,6 +579,9 @@ void GameEntity::flag_as_dead()
 // 0x0045DA30 (the component's +0x10 isn't cleared: it is expected to be null already)
 void GameEntity::attach_module(ObjectModule* component)
 {
+#ifdef IPAD_ACTIVE_MODULES
+    invalidateModules(this);
+#endif
     if (!attached_modules_) {
         attached_modules_ = component;
     } else {

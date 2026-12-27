@@ -5,6 +5,7 @@
 #include "base/maths/x87.h"
 
 #include <cstdint>
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <array>
@@ -65,7 +66,7 @@ uint64_t& last_frame_vblank() { return stopwatch_state().last_frame_vblank_; }
 uint64_t& previous_frame_vblank() { return stopwatch_state().previous_frame_vblank_; }
 int& history_index() { return stopwatch_state().history_index_; }
 // The timing block's copy Reset keeps (0x38 bytes, only ever written).
-struct TimingBlock {
+struct alignas(8) TimingBlock {
     float frame_length_;
     uint32_t pad;
     double raw_step_;
@@ -112,7 +113,14 @@ int get_clamped(int vblanks)
 } // namespace
 
 // 0x005BE6F0
-uint64_t read_cpu_time_stamp() { return __rdtsc(); }
+uint64_t read_cpu_time_stamp()
+{
+#ifdef _WIN32
+    return __rdtsc();
+#else
+    return static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+}
 
 // 0x005BE9B0
 void get_reset()

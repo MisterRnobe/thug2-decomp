@@ -401,7 +401,7 @@ bool Context::open(SDL_Window* window, const ContextOptions& options)
     crash_markers_wanted_ = options.crash_markers;
     window_ = window;
     if (!open_loader()) {
-        return fail("opening vulkan-1.dll", VK_ERROR_INITIALIZATION_FAILED);
+        return fail("opening the Vulkan loader", VK_ERROR_INITIALIZATION_FAILED);
     }
     instance_version_ = loader_version();
     // (round QUITNET: the start-up's timeline - each step of the renderer's start)
@@ -420,6 +420,25 @@ bool Context::open(SDL_Window* window, const ContextOptions& options)
     startup_timeline::mark("the renderer: the logical device made (Streamline's and the additions' with it)");
     return create_frames();
 }
+
+namespace {
+VkInstanceCreateFlags enable_portability(std::vector<const char*>& extensions)
+{
+#ifdef __APPLE__
+    if (has_extension(instance_extensions(), VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+        if (std::ranges::none_of(extensions, [](std::string_view name) {
+                return name == VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+            })) {
+            extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        }
+        return VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    }
+#else
+    (void)extensions;
+#endif
+    return 0;
+}
+} // namespace
 
 bool Context::create_instance(bool validation)
 {
@@ -463,7 +482,7 @@ bool Context::create_instance(bool validation)
     const VkInstanceCreateInfo info{
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
         .pNext = nullptr,
-        .flags = 0,
+        .flags = enable_portability(extensions),
         .pApplicationInfo = &application,
         .enabledLayerCount = static_cast<uint32_t>(layers.size()),
         .ppEnabledLayerNames = layers.data(),
@@ -556,6 +575,9 @@ bool Context::create_device()
         .pQueuePriorities = &priority,
     };
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    if (has_extension(device_extensions(physical_device_), "VK_KHR_portability_subset")) {
+        extensions.push_back("VK_KHR_portability_subset");
+    }
     // The features the Gpu's resources and draws use, where the device has them (none is required here: the Gpu asks
     // draws_supported()).
     VkPhysicalDeviceFeatures offered{};
@@ -1208,7 +1230,7 @@ DeviceProbe probe_device(int wanted)
 {
     DeviceProbe probe;
     if (!open_loader()) {
-        probe.problem = "no Vulkan loader (vulkan-1.dll)";
+        probe.problem = "no Vulkan loader";
         return probe;
     }
     const uint32_t api = std::min(loader_version(), kHighestApiVersion);
@@ -1219,14 +1241,15 @@ DeviceProbe probe_device(int wanted)
                                         .pEngineName = "thug2-decomp",
                                         .engineVersion = 1,
                                         .apiVersion = api};
+    std::vector<const char*> extensions;
     const VkInstanceCreateInfo info{.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                                     .pNext = nullptr,
-                                    .flags = 0,
+                                    .flags = enable_portability(extensions),
                                     .pApplicationInfo = &application,
                                     .enabledLayerCount = 0,
                                     .ppEnabledLayerNames = nullptr,
-                                    .enabledExtensionCount = 0,
-                                    .ppEnabledExtensionNames = nullptr};
+                                    .enabledExtensionCount = static_cast<uint32_t>(extensions.size()),
+                                    .ppEnabledExtensionNames = extensions.data()};
     VkInstance instance = nullptr;
     if (vkCreateInstance(&info, nullptr, &instance) != VK_SUCCESS) {
         probe.problem = "vkCreateInstance failed";

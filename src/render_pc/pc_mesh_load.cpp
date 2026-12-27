@@ -22,6 +22,9 @@
 #include "base/core/span_copy.h"
 #include "engine/gfx/surface_material.h"
 #include "render_pc/sub_mesh.h"
+#ifdef IPAD_COMPACT_SKIN
+#include "render_mobile/compact_skin.h"
+#endif
 #include "render_pc/mesh_list.h"
 #include "render_pc/pc_scene.h"
 #include "render_pc/pixel_shaders.h"
@@ -345,14 +348,20 @@ bool read_mesh(MeshRef* mesh, Stream& in, uint32_t material_checksum, SceneRef* 
 void MeshRef::set_up_skinning(const uint8_t* packed, uint32_t bytes, VertexArena* arena)
 {
     const uint32_t sets = material_->pass_count(); // (a texture coordinate set a pass)
+#ifdef IPAD_COMPACT_SKIN
+    auto* out_bytes = static_cast<uint8_t*>(alloc_block(mobile::compact_skin::allocation(vertex_count_, sets)));
+#else
     auto* out_bytes = static_cast<uint8_t*>(alloc_block(vertex_count_ * kUnpackedVertexBytes));
+#endif
     per_vertex_data_ = out_bytes;
     // Each vertex: the position, the normal (float3s), the colour, the texture coordinates (a float2 a set), the
     // four bone indexes (bytes, at 0x3C) and the weights (float3 at 0x40) - from the packed vertex's.
     // (the packed vertices: the mesh body's vertex bytes - the last vertex's texture coordinates may run past its
     // stride into them)
     const gpu::VertexView in(std::span<const uint8_t>(packed, bytes), stride_);
+#ifndef IPAD_COMPACT_SKIN
     const gpu::VertexWriter out(out_bytes, 0x4C, vertex_count_);
+#endif
     uint32_t bones = 1;
     const bool suspect = vertex_count_ == 0x280 && core::at(index_counts_, 0) == 0x6A3; // (a debugging check the original kept)
     auto unpack11 = [](uint32_t bits) {
@@ -360,7 +369,14 @@ void MeshRef::set_up_skinning(const uint8_t* packed, uint32_t bytes, VertexArena
     };
     for (int i = 0; std::cmp_less(i, vertex_count_); ++i) {
         const auto vertex = static_cast<size_t>(i);
-        out.set_floats<3>(vertex, 0, in.float3(vertex, 0)); // the position
+#ifdef IPAD_COMPACT_SKIN
+        std::array<uint8_t, kUnpackedVertexBytes> record{};
+        const gpu::VertexWriter out(record.data(), kUnpackedVertexBytes, 1);
+        constexpr size_t dst = 0;
+#else
+        const auto dst = vertex;
+#endif
+        out.set_floats<3>(dst, 0, in.float3(vertex, 0)); // the position
         if (suspect && i == kTraceVertex) {
             debug::printf("euh");
         }
@@ -374,11 +390,11 @@ void MeshRef::set_up_skinning(const uint8_t* packed, uint32_t bytes, VertexArena
                                 X87(kUnpackZScale))});
         out.set_word(vertex, kOutColourOffset, in.word(vertex, kInColourOffset)); // the colour
         for (uint32_t set = 0; set < sets; ++set) {
-            out.set_floats<2>(vertex, kOutUvOffset + (kUvSetStride * set),
+            out.set_floats<2>(dst, kOutUvOffset + (kUvSetStride * set),
                               in.float2(vertex, kInUvOffset + (kUvSetStride * set)));
         }
         for (size_t k = 0; k < 4; ++k) {
-            out.set_value(vertex, kOutBoneValuesOffset + k,
+            out.set_value(dst, kOutBoneValuesOffset + k,
                           static_cast<uint8_t>(in.value<int16_t>(vertex, kInBoneValuesOffset + (2 * k)) / 3));
         }
         const uint32_t weights = in.word(vertex, 0xC);
@@ -388,6 +404,9 @@ void MeshRef::set_up_skinning(const uint8_t* packed, uint32_t bytes, VertexArena
         out.set_floats<3>(vertex, kOutWeightsOffset,
                           {static_cast<float>(unpack11(weights) * X87(kUnpack11Scale)), second,
                            static_cast<float>(third)});
+#ifdef IPAD_COMPACT_SKIN
+        mobile::compact_skin::store(out_bytes, vertex_count_, sets, i, record.data());
+#endif
         if (bones < 2 && !(second == 0.0F)) {
             bones = 2;
         }
@@ -395,6 +414,9 @@ void MeshRef::set_up_skinning(const uint8_t* packed, uint32_t bytes, VertexArena
             bones = 3;
         }
     }
+#ifdef IPAD_GPU_SKIN
+    mobile::compact_skin::stamp(out_bytes, vertex_count_, sets);
+#endif
     unknowna4_ = sets;
     unknowna8_ = bones;
     fvf_ = core::at(fvf_by_set_count(), sets) | kFvfBase;

@@ -1,3 +1,6 @@
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // Input on PC: SDL game controllers and the keyboard.
 // Contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md
 
@@ -13,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -257,11 +261,15 @@ uint8_t in_menu_flag() { return static_cast<uint8_t>(screen_flags().in_menu_flag
 void attach_controller(SDL_JoystickID id)
 {
     debug_log::printf(StageMap::kInfo, "Detected controller \"%s\"\n", SDL_GetGamepadNameForID(id));
+    // SDL also queues an added event for pads discovered during startup.
+    if (std::ranges::any_of(sdl_input_state().controllers_, [id](SDL_Gamepad* pad) { return SDL_GetGamepadID(pad) == id; })) {
+        return;
+    }
     SDL_Gamepad* controller = SDL_OpenGamepad(id);
-    SDL_SetGamepadPlayerIndex(controller, -1);
     if (!controller) {
         return;
     }
+    SDL_SetGamepadPlayerIndex(controller, -1);
     sdl_input_state().controllers_.push_back(controller);
 }
 
@@ -784,10 +792,13 @@ void update_menu_keys(platform::KeyState keys)
     update(sdl_input_state().menu_keys_.zoom, SDL_SCANCODE_MINUS);
 }
 
-// A bound key (its scan code's low byte, as the bindings are passed): a menu key doesn't count as a binding in a
+// A bound key: a menu key doesn't count as a binding in a
 // menu or while locked out.
-uint8_t get_key_down(platform::KeyState keys, uint8_t key)
+uint8_t get_key_down(platform::KeyState keys, SDL_Scancode key)
 {
+    if (key <= SDL_SCANCODE_UNKNOWN || static_cast<size_t>(key) >= keys.size()) {
+        return 0;
+    }
     auto menu_key = [keys, key](uint8_t state) -> uint8_t { return state != kLockedOut && (!sdl_input_state().in_menu_ && core::at(keys, key)); };
     switch (key) {
     case SDL_SCANCODE_RETURN:
@@ -820,8 +831,7 @@ uint8_t get_key_down(platform::KeyState keys, uint8_t key)
 // The keyboard's shoulder keys: PS2 style, the park editor's (the right trigger is L1), or the PC game's.
 void read_key_shoulders(std::span<uint8_t> data, platform::KeyState keys)
 {
-    // (a binding's scan code is passed as its low byte)
-    auto down = [keys](SDL_Scancode key) { return get_key_down(keys, static_cast<uint8_t>(key)) != 0; };
+    auto down = [keys](SDL_Scancode key) { return get_key_down(keys, key) != 0; };
     auto menu_down = [](uint8_t state) { return sdl_input_state().in_menu_ && state == 1; };
     if (sdl_input_state().settings_.ps2_controls_ != 0U) {
         if (down(sdl_input_state().keys_.left_spin_) || menu_down(sdl_input_state().menu_keys_.rotate_left_)) {
@@ -902,8 +912,7 @@ void read_key_shoulders(std::span<uint8_t> data, platform::KeyState keys)
 // The keyboard's sticks: opposite keys together cancel out.
 void read_key_sticks(std::span<uint8_t> data, platform::KeyState keys)
 {
-    // (a binding's scan code is passed as its low byte)
-    auto down = [keys](SDL_Scancode key) { return get_key_down(keys, static_cast<uint8_t>(key)) != 0; };
+    auto down = [keys](SDL_Scancode key) { return get_key_down(keys, key) != 0; };
     // the sticks: opposite keys together cancel out
     if (down(sdl_input_state().keys_.camera_left_) && !down(sdl_input_state().keys_.camera_right_)) {
         core::at(data, kControlRightStickX) = 0;
@@ -962,8 +971,7 @@ void poll_keyboard(std::span<uint8_t> data)
     if (get_keyboard_on_screen()) {
         return;
     }
-    // (a binding's scan code is passed as its low byte)
-    auto down = [keys](SDL_Scancode key) { return get_key_down(keys, static_cast<uint8_t>(key)) != 0; };
+    auto down = [keys](SDL_Scancode key) { return get_key_down(keys, key) != 0; };
     auto menu_down = [](uint8_t state) { return sdl_input_state().in_menu_ && state == 1; };
 
     // Not original - an extension that owns the game (engine/ext/extension.h; the level editor flies on
@@ -1039,8 +1047,39 @@ void poll_keyboard(std::span<uint8_t> data)
 
 // A key press: with the on-screen keyboard up, Enter / Backspace / Escape / keypad Enter as typed characters;
 // otherwise Enter and F1-F4 as the game's special keys (0x19, 0x1F, 0x1C-0x1E: the chat's F1...).
-void key_pressed(SDL_Keycode key)
+void key_pressed(const SDL_KeyboardEvent& event)
 {
+    const SDL_Keycode key = event.key;
+#ifdef __APPLE__
+    switch (key) {
+    case SDLK_LEFT:
+    case SDLK_RIGHT:
+    case SDLK_UP:
+    case SDLK_DOWN:
+    case SDLK_F1:
+    case SDLK_F2:
+    case SDLK_F3:
+    case SDLK_F4:
+    case SDLK_F5:
+        special_key_input({.key = static_cast<int>(key), .flags = 0});
+        return;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        key_input({.key = '\r', .flags = 0});
+        return;
+    case SDLK_BACKSPACE:
+        key_input({.key = '\b', .flags = 0});
+        return;
+    case SDLK_ESCAPE:
+        if (event.repeat) {
+            return;
+        }
+        key_input({.key = kEscapeChar, .flags = 0});
+        return;
+    default:
+        return;
+    }
+#else
     if (!get_keyboard_on_screen()) {
         if (key == SDLK_RETURN) {
             key_input({.key = kTypedEnter, .flags = 0});
@@ -1068,11 +1107,20 @@ void key_pressed(SDL_Keycode key)
     if (typed != -1) {
         key_input({.key = typed, .flags = 0});
     }
+#endif
 }
 
 // Typed text, one character at a time, while the on-screen keyboard is up.
 void text_typed(const char* text)
 {
+#ifdef __APPLE__
+    // Cocoa can commit several characters in one event. The game's queue stores single-byte glyphs.
+    for (const unsigned char ch : std::string_view(text)) {
+        if (ch >= 0x20 && ch <= 0x7e) {
+            key_input({.key = ch, .flags = 0});
+        }
+    }
+#else
     if (!get_keyboard_on_screen()) {
         return;
     }
@@ -1081,6 +1129,7 @@ void text_typed(const char* text)
     } else {
         debug_log::printf(StageMap::kDebug, "Input text '%s' > 1 byte!!\n", text);
     }
+#endif
 }
 
 void handle_own_event(SDL_Event* event)
@@ -1108,7 +1157,7 @@ void handle_own_event(SDL_Event* event)
         // (not original: Enter / F1-F4 aren't the game's special keys while an extension has the keyboard -
         // engine/ext/extension.h; the new front end - or when typed in a window of the UI's own)
         if (!ext::game_input_blocked() && !in_other_window(SDL_GetWindowFromEvent(event))) {
-            key_pressed(event->key.key);
+            key_pressed(event->key);
         }
         return;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
@@ -1150,7 +1199,9 @@ void handle_own_event(SDL_Event* event)
         note_keyboard_mouse_used();
         return;
     case SDL_EVENT_TEXT_INPUT:
-        text_typed(event->text.text);
+        if (!ext::game_input_blocked() && !in_other_window(SDL_GetWindowFromEvent(event))) {
+            text_typed(event->text.text);
+        }
         return;
     default:
         return;
@@ -1276,7 +1327,7 @@ const std::array<uint32_t, 256> kDirectInputKeys = {{
 
 int32_t direct_input_key(SDL_Scancode scan_code)
 {
-    if (static_cast<int>(scan_code) < kDirectInputKeyCount) {
+    if (scan_code >= SDL_SCANCODE_UNKNOWN && static_cast<int>(scan_code) < kDirectInputKeyCount) {
         return static_cast<int32_t>(core::at(kDirectInputKeys, scan_code));
     }
     return -1;
@@ -1412,7 +1463,29 @@ namespace {
 // before the ports read, port 0's keyboard and each port's controller polled, the controllers' motors.
 class SdlSource final : public input::Source {
 public:
-    void start() override { start_sdl_input(); }
+    bool devices_made() override { return started_; }
+    void start() override
+    {
+        if (!started_) {
+            start_sdl_input();
+            started_ = true;
+        }
+    }
+#ifdef __APPLE__
+    bool key_down(int code, bool* down) override
+    {
+        *down = false;
+        if (code >= 0) {
+            const auto key = std::ranges::find(kDirectInputKeys, static_cast<uint32_t>(code));
+            if (key != kDirectInputKeys.end()) {
+                const auto scan = static_cast<size_t>(key - kDirectInputKeys.begin());
+                const auto state = platform::keyboard_keys();
+                *down = scan < state.size() && state[scan];
+            }
+        }
+        return true;
+    }
+#endif
     void begin_poll(int port) override;
     void poll_port(input::PortPoll& poll) override;
     bool rumble(int port, uint16_t high, uint16_t low) override;
@@ -1473,6 +1546,7 @@ public:
     bool window_size(uint32_t window, int* width, int* height) override;
 
 private:
+    bool started_ = false;
     static void start_sdl_input();
 };
 
@@ -1519,7 +1593,13 @@ void SdlSource::begin_poll(int /*port*/)
     sdl_input_state().editing_park_ = in_park_editor();
     const bool menu_keys = frontend::UiTree::sole() ? menu_keys_on() : in_menu_flag() != 0U;
     sdl_input_state().in_menu_ = static_cast<uint8_t>(menu_keys && (sdl_input_state().editing_park_ == 0U));
+#ifndef IPAD_SINGLE_EVENT_PUMP
+    // On iPad the main loop and movie loop already pump before reading the ports.
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::events);
+#endif
     os_layer::pump_sdl_events();
+#endif
 }
 
 // Port 0's keyboard (not while the on-screen keyboard is up), then the port's controller once it's a player's and

@@ -249,6 +249,12 @@ private:
     // infinity or 0 by the sign of its decimal (binary, for hex) exponent.
     static float to_float(std::string_view number, bool hex) noexcept
     {
+#ifdef THUG2_IOS_LEGACY
+        static locale_t numeric_locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+        std::string terminated = hex ? "0x" : "";
+        terminated.append(number);
+        return strtof_l(terminated.c_str(), nullptr, numeric_locale);
+#else
         float value = 0.0F;
         if (std::from_chars(number_detail::begin_of(number), number_detail::end_of(number), value,
                             hex ? std::chars_format::hex : std::chars_format::general)
@@ -256,6 +262,7 @@ private:
             return value;
         }
         return is_large(number, hex) ? std::numeric_limits<float>::infinity() : 0.0F;
+#endif
     }
     // Whether a number out of the float's range is above it: the exponent the text spells out, with the digits before
     // the point (or the zeros after it) counted in (only its sign matters: the range ends far from 1).

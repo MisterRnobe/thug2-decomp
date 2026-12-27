@@ -44,6 +44,7 @@ public:
     Playback(Playback&&) = delete;
     Playback& operator=(Playback&&) = delete;
     ~Playback();
+    void load_voice(uint32_t key);
 
     // Non-zero while the next frame isn't due.
     int wait();

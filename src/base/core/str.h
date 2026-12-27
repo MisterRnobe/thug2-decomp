@@ -44,6 +44,7 @@ struct CaselessSearch {
 const char* find_caseless(CaselessSearch search);
 
 // Compare ignoring ASCII case: -1, 0 or 1 (characters compare as signed chars).
+bool starts_with_caseless(std::string_view text, std::string_view prefix);
 int compare_caseless(const char* a, const char* b);
 
 // The language a number is written for (core::kLanguage*): its own type, so it can't be swapped with the number.

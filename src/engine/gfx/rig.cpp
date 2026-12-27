@@ -1,7 +1,17 @@
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // Skeletons: see rig.h. The matrix products are the statically linked D3DXMatrixMultiply's (a library
 // function, not decompiled); the x87 code is followed where it keeps values unrounded.
 
 #include "engine/gfx/rig.h"
+#ifdef IPAD_RIG_COMPARE
+#include <cstdio>
+#endif
+#if defined(IPAD_NEON_RIG) || defined(IPAD_DIRECT_RIG) || defined(IPAD_RIG_COMPARE)
+#include "base/maths/matrix_neon.h"
+#include "base/maths/bone_neon.h"
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -541,20 +551,88 @@ void quat_to_bone_matrix(maths::Mat4* out, const maths::Vec4* translation, std::
 // 0x004A4240
 void Rig::tick_frame(const maths::QuatRotation* rotations, const maths::Vec4* translations)
 {
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::rig);
+#endif
+#ifdef IPAD_RIG_COMPARE
+    // Restore the incoming palette before the second pass (inactive bones retain it).
+    struct Probe {
+        unsigned calls{}, bones{}, errors{};
+        uint64_t ns[2]{};
+    };
+    static Probe probe;
+    std::array<maths::Mat4, kRigBoneCount> before, first;
+    const auto bytes = matrices().size_bytes();
+    Expects(matrices().size() <= before.size());
+    std::memcpy(before.data(), matrix_array_, bytes);
+    auto run = [&](bool direct) {
+        const auto start = mach_absolute_time();
+        if (direct)
+            build_matrices<true>(rotations, translations);
+        else
+            build_matrices<false>(rotations, translations);
+        probe.ns[direct] += ipad_tick::elapsedNs(start);
+    };
+    const bool directFirst = (probe.calls & 1) != 0;
+    run(directFirst);
+    std::memcpy(first.data(), matrix_array_, bytes);
+    std::memcpy(matrix_array_, before.data(), bytes);
+    run(!directFirst);
+    if (std::memcmp(first.data(), matrix_array_, bytes)) {
+        ++probe.errors;
+        if (!directFirst)
+            std::memcpy(matrix_array_, first.data(), bytes);
+    }
+    probe.bones += bone_total_;
+    if (++probe.calls == 512) {
+        std::fprintf(stderr, "rig_probe calls=%u bones=%u errors=%u base_ns=%llu direct_ns=%llu\n",
+                     probe.calls, probe.bones, probe.errors, probe.ns[0], probe.ns[1]);
+        probe = {};
+    }
+#elif defined(IPAD_DIRECT_RIG) || defined(IPAD_NEON_RIG)
+    build_matrices<true>(rotations, translations);
+#else
+    build_matrices<false>(rotations, translations);
+#endif
+    collapse_zero_scaled_bones();
+}
+
+template<bool Direct>
+void Rig::build_matrices(const maths::QuatRotation* rotations, const maths::Vec4* translations)
+{
+    auto product = [](maths::Mat4& dst, const maths::Mat4& a, const maths::Mat4& b) {
+#if defined(IPAD_NEON_RIG) || defined(IPAD_DIRECT_RIG) || defined(IPAD_RIG_COMPARE)
+        if constexpr (Direct) {
+            maths::multiply_neon(dst.data(), a.data(), b.data());
+            return;
+        }
+#endif
+        get_multiply(&dst, &a, &b);
+    };
     const std::span<const maths::QuatRotation> rotation_run(rotations, static_cast<std::size_t>(bone_total_));
     const std::span<const maths::Vec4> translation_run(translations, static_cast<std::size_t>(bone_total_));
+    const auto joints = bones();
+    const auto output = matrices();
+    const auto& masks = payload_->lod_masks();
+    if constexpr (Direct) {
+        Expects(joints.size() <= masks.size() && joints.size() <= payload_->inverse_binds().size());
+    }
     const uint32_t lod_bit = 1U << (lod_ & 31);
     for (int i = 0; i < bone_total_; ++i) {
-        const Joint& bone = core::at(bones(), i);
-        maths::Mat4& matrix = core::at(matrices(), i);
+        const Joint& bone = Direct ? joints[i] : core::at(bones(), i);
+        maths::Mat4& matrix = Direct ? output[i] : core::at(matrices(), i);
         if ((bone.flags & Joint::kInactive) != 0U) {
             continue;
         }
-        if ((core::at(payload_->lod_masks(), i) & lod_bit) != 0U) { // (collapsed into its parent at this LOD)
+        if (((Direct ? masks[i] : core::at(masks, i)) & lod_bit) != 0U) { // (collapsed into its parent at this LOD)
             matrix = *bone.parent;
             continue;
         }
+#ifdef IPAD_NEON_RIG
+        maths::bone_matrix_neon(matrix.data(), core::at(rotation_run, i).data(), core::at(translation_run, i).data());
+#else
         quat_to_bone_matrix(&matrix, &core::at(translation_run, i), std::span<const float, 4>(core::at(rotation_run, i).data(), 4), false, false);
+#endif
         if ((bone.flags & Joint::kScaled) != 0U) {
             matrix.scale_tool(bone.scale);
             if (zero_scale(bone.scale)) {
@@ -563,13 +641,13 @@ void Rig::tick_frame(const maths::QuatRotation* rotations, const maths::Vec4* tr
             }
         }
         if (i != 0) {
-            get_multiply(&matrix, &matrix, bone.parent);
+            product(matrix, matrix, *bone.parent);
         }
     }
     const std::span<maths::Mat4> inverse_bind = payload_->inverse_binds();
     for (int i = 0; i < bone_total_; ++i) {
-        const Joint& bone = core::at(bones(), i);
-        maths::Mat4& matrix = core::at(matrices(), i);
+        const Joint& bone = Direct ? joints[i] : core::at(bones(), i);
+        maths::Mat4& matrix = Direct ? output[i] : core::at(matrices(), i);
         if ((bone.flags & Joint::kInactive) != 0U) {
             continue;
         }
@@ -586,13 +664,12 @@ void Rig::tick_frame(const maths::QuatRotation* rotations, const maths::Vec4* tr
             }
         }
         if (!collapsed) {
-            get_multiply(&matrix, &core::at(inverse_bind, i), &matrix);
+            product(matrix, Direct ? inverse_bind[i] : core::at(inverse_bind, i), matrix);
         }
         core::at(matrix.row, 0).w = 0.0F;
         core::at(matrix.row, 1).w = 0.0F;
         core::at(matrix.row, 2).w = 0.0F;
     }
-    collapse_zero_scaled_bones();
 }
 
 // 0x004A44E0

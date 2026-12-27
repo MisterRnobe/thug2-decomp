@@ -14,9 +14,6 @@
 namespace os_layer {
 
 constexpr std::size_t kVolumeNameSize = 0x100;
-constexpr int kMaxStepIndex = 88; // the ADPCM step table's last index
-constexpr int kSampleMax = 32767;
-constexpr int kSampleMinMagnitude = 32768;
 
 namespace {
 
@@ -44,16 +41,6 @@ char& cd_drive_slash() { return platform_system_state().cd_drive_slash_; }
 // How far the window's frame reaches left of / above its inside (negated AdjustWindowRect's left / top).
 int& get_frame_left() { return platform_system_state().frame_left_; }
 int& frame_top() { return platform_system_state().frame_top_; }
-
-// IMA ADPCM's tables (0x0068E0C0, 0x0068E0E0).
-const std::array<int, 8> kIndexSteps = {{-1, -1, -1, -1, 2, 4, 6, 8}};
-const std::array<int, 89> kSteps = {{7,     8,     9,     10,    11,    12,    13,    14,    16,    17,    19,   21,    23,
-                        25,    28,    31,    34,    37,    41,    45,    50,    55,    60,    66,   73,    80,
-                        88,    97,    107,   118,   130,   143,   157,   173,   190,   209,   230,  253,   279,
-                        307,   337,   371,   408,   449,   494,   544,   598,   658,   724,   796,  876,   963,
-                        1060,  1166,  1282,  1411,  1552,  1707,  1878,  2066,  2272,  2499,  2749, 3024,  3327,
-                        3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,  9493, 10442, 11487,
-                        12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767}};
 
 } // namespace
 
@@ -138,77 +125,6 @@ HWND create_game_window(const char* class_name, const char* title, maths::PixelP
     SetLastError(0);
     return CreateWindowExA(ex_style, class_name, title, style, x, y, frame_width, frame_height, nullptr, nullptr, instance,
                            nullptr);
-}
-
-// 0x005F5A20
-void decode_adpcm(std::span<int16_t> out, std::span<const uint8_t> in)
-{
-    int sample = 0;
-    int index = 0;
-    size_t read = 0;
-    for (size_t i = 0; i < out.size(); ++i) {
-        const int nibble = ((i & 1) != 0U) ? core::at(in, read++) >> 4 : core::at(in, read) & 0xF;
-        const int magnitude = nibble & 7;
-        index += core::at(kIndexSteps, magnitude);
-        if (index < 0) {
-            index = 0;
-        } else if (index > kMaxStepIndex) {
-            index = kMaxStepIndex;
-        }
-        const int step = core::at(kSteps, index);
-        int change = (step * magnitude >> 2) + (step >> 3);
-        if ((nibble >> 3) != 0) {
-            change = -change;
-        }
-        sample += change;
-        if (sample > kSampleMax) {
-            sample = kSampleMax;
-        } else if (sample < -kSampleMinMagnitude) {
-            sample = -kSampleMinMagnitude;
-        }
-        core::at(out, i) = static_cast<int16_t>(sample);
-    }
-}
-
-// 0x005F5AF0
-void unswizzle(std::span<uint8_t> out, std::span<const uint8_t> in, TexelLayout layout)
-{
-    const auto width = layout.width;
-    const auto height = layout.height;
-    const auto bytes_per_texel = layout.bytes_per_texel_;
-    auto count = static_cast<uint32_t>(width * height);
-    size_t from = 0; // (the next texel in `in`)
-    for (uint32_t i = 0; i < count; ++i) {
-        // The index's bits dealt out to x and y in turn (x first) while each has bits left.
-        auto x_bits = static_cast<uint32_t>(width >> 1);
-        auto y_bits = static_cast<uint32_t>(height >> 1);
-        uint32_t bit = 1;
-        uint32_t x_bit = 1;
-        uint32_t y_bit = 1;
-        uint32_t x = 0;
-        uint32_t y = 0;
-        while ((x_bits != 0U) || (y_bits != 0U)) {
-            if (x_bits != 0U) {
-                x_bits >>= 1;
-                if ((i & bit) != 0U) {
-                    x |= x_bit;
-                }
-                x_bit <<= 1;
-                bit <<= 1;
-            }
-            if (y_bits != 0U) {
-                y_bits >>= 1;
-                if ((i & bit) != 0U) {
-                    y |= y_bit;
-                }
-                y_bit <<= 1;
-                bit <<= 1;
-            }
-        }
-        std::memcpy(out.subspan(((y * static_cast<uint32_t>(width)) + x) * bytes_per_texel, bytes_per_texel).data(),
-                    in.subspan(from, bytes_per_texel).data(), bytes_per_texel);
-        from += bytes_per_texel;
-    }
 }
 
 } // namespace os_layer

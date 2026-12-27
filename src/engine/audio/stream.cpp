@@ -3,7 +3,12 @@
 
 #include "engine/audio/stream.h"
 
-#include <windows.h>
+#include "base/core/str.h"
+#include <thread>
+#include <atomic>
+#include <chrono>
+#include "engine/file/file_load.h"
+#include "platform/run_log.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -44,9 +49,6 @@ constexpr size_t kOverlappedSlots = 256;
 constexpr uint32_t kSizeUnknown = 0xFFFFFFFFU; // a size that couldn't be read (Win32's INVALID_FILE_SIZE)
 constexpr int kIoPollMs = 5;
 
-// The lock the game thread and the stream thread take around the streams (a mutex made at start-up).
-HANDLE stream_lock() { return wad_state().stream_lock(); }
-
 // (Never filled on PC - the count stays 0 - so the slots are only the original's room: 99 of them before the next variable.)
 // A user soundtrack (0x4C bytes): its track count and name (none on PC).
 struct UserSoundtrack {
@@ -61,12 +63,18 @@ constexpr int kSoundtrackSlots = 99;
 struct StreamIoState {
     int next_overlapped_{};
     uint32_t wad_entry_count_{};
-    HANDLE thread_handle_{};
-    bool stop_thread_{};
+#ifdef THUG2_IOS_LEGACY
+    std::thread worker;
+    std::atomic<bool> stopping{false};
+#else
+    std::jthread worker;
+#endif
     bool soundtracks_counted_{};
     int soundtrack_count_{};
     // The ring of OVERLAPPED blocks streams read with, and the next one to try.
+#ifdef _WIN32
     std::array<OVERLAPPED, kOverlappedSlots> overlapped_{};
+#endif
     std::array<UserSoundtrack, kSoundtrackSlots> soundtracks_{};
     std::array<StreamSlot, 3> stream_slots_{};
     StreamSlot music_slot_{};
@@ -78,17 +86,17 @@ StreamIoState& stream_io_state()
     return state.get();
 }
 
-HANDLE& thread_handle() { return stream_io_state().thread_handle_; }
-bool& stop_thread() { return stream_io_state().stop_thread_; }
-
 // pcm.wad (opened for streaming) and pcm.dat's index of it.
 fs::DiskFile*& get_wad_file() { return wad_state().wad_file(); }
 WadEntry*& wad_entries() { return wad_state().wad_entries(); }
 uint32_t& wad_entry_count() { return stream_io_state().wad_entry_count_; }
 
+#ifdef _WIN32
 std::array<OVERLAPPED, kOverlappedSlots>& get_overlapped() { return stream_io_state().overlapped_; }
 constexpr int kOverlapSlots = 256;
 int& next_overlapped() { return stream_io_state().next_overlapped_; }
+
+#endif
 
 // The user soundtracks (0x4C bytes each at 0x006EE024: the track count, then the name at +8).
 bool& soundtracks_counted() { return stream_io_state().soundtracks_counted_; }
@@ -108,6 +116,7 @@ Result open_bink_from_wad(BinkStream* bink, uint32_t checksum, const char* path,
 }
 
 // Whether the slot's stream uses this OVERLAPPED block.
+#ifdef _WIN32
 bool uses_overlapped(const StreamSlot& slot, const OVERLAPPED* overlapped)
 {
     if (slot.wad()) {
@@ -118,6 +127,8 @@ bool uses_overlapped(const StreamSlot& slot, const OVERLAPPED* overlapped)
     }
     return false;
 }
+
+#endif
 
 // A stream that finished (and isn't pending) or was asked to stop and may go.
 template <typename Stream>
@@ -154,9 +165,6 @@ bool prefetch_complete(const StreamSlot& slot)
 
 std::array<StreamSlot, 3>& stream_slots() { return stream_io_state().stream_slots_; }
 std::span<WadEntry> wad_entry_run() { return {wad_state().wad_entries(), stream_io_state().wad_entry_count_}; }
-
-namespace {
-} // namespace
 
 StreamSlot& music_slot() { return stream_io_state().music_slot_; }
 
@@ -228,34 +236,54 @@ void update_slot(StreamSlot& slot)
 } // namespace
 
 // 0x00453100
-unsigned long __stdcall stream_thread(void* /*unused*/)
+#ifdef THUG2_IOS_LEGACY
+static void stream_thread()
 {
-    while (!stop_thread()) {
-        if (WaitForSingleObject(stream_lock(), INFINITE) != WAIT_TIMEOUT) {
+    while (!stream_io_state().stopping.load()) {
+#else
+static void stream_thread(std::stop_token stop)
+{
+    while (!stop.stop_requested()) {
+#endif
+        {
+            std::lock_guard lock(stream_mutex());
             update_slot(music_slot());
-            for (int i = 0; i < kStreamSlots; ++i) {
-                update_slot(core::at(stream_slots(), i));
+            for (auto& slot : stream_slots()) {
+                update_slot(slot);
             }
-            ReleaseMutex(stream_lock());
         }
-        Sleep(kIoPollMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(kIoPollMs));
     }
-    return 0;
 }
 
-// 0x004531A0
 void stop_stream_thread()
 {
-    if (HANDLE thread = thread_handle()) {
-        stop_thread() = true;
-        WaitForSingleObject(thread, INFINITE);
-        thread_handle() = nullptr;
+    auto& worker = stream_io_state().worker;
+    if (worker.joinable()) {
+#ifdef THUG2_IOS_LEGACY
+        stream_io_state().stopping.store(true);
+#else
+        worker.request_stop();
+#endif
+        worker.join();
+        platform_stop_music();
+        halt_streams();
+        if (get_wad_file() != fs::no_file()) {
+            fs::disk().close(get_wad_file());
+            get_wad_file() = fs::no_file();
+        }
+        if (wad_entries()) {
+            memory::dealloc(wad_entries());
+            wad_entries() = nullptr;
+        }
+        wad_entry_count() = 0;
     }
 }
 
 // 0x004535E0
-OVERLAPPED* new_overlapped()
+StreamReadControl* new_overlapped()
 {
+#ifdef _WIN32
     for (;;) {
         // (loops for ever if all 256 are in use)
         OVERLAPPED* overlapped = &core::at(get_overlapped(), next_overlapped());
@@ -274,6 +302,9 @@ OVERLAPPED* new_overlapped()
         std::memset(overlapped, 0, sizeof(*overlapped));
         return overlapped;
     }
+#else
+    return nullptr; // The PC Bink path uses synchronous reads.
+#endif
 }
 
 namespace {
@@ -406,16 +437,22 @@ const char* stream_pack_wad(uint32_t pack)
 // 0x00453670
 void init_platform()
 {
-    std::memset(&music_slot(), 0, sizeof(StreamSlot));
-    std::memset(stream_slots().data(), 0, kStreamSlots * sizeof(StreamSlot));
+    if (stream_io_state().worker.joinable()) {
+        return;
+    }
     user_soundtrack_count();
-    get_wad_file() = fs::disk().open(R"(data\streams\pcm\pcm.wad)",
-                                     {.access = fs::Access::kRead, .sharing = fs::Sharing::kRead,
-                                      .disposition = fs::Disposition::kOpenExisting,
-                                      .hint = fs::Hint::kOverlappedUnbuffered});
-    fs::DiskFile* index = fs::disk().open(R"(data\streams\pcm\pcm.dat)",
-                                          {.access = fs::Access::kRead, .sharing = fs::Sharing::kRead,
-                                           .disposition = fs::Disposition::kOpenExisting, .hint = fs::Hint::kSequential});
+    std::array<char, file::kDiskPathSize> path{};
+    file::make_disk_path(path, R"(streams\pcm\pcm.wad)");
+#ifdef _WIN32
+    constexpr auto wad_hint = fs::Hint::kOverlappedUnbuffered;
+#else
+    constexpr auto wad_hint = fs::Hint::kSequential;
+#endif
+    get_wad_file() = fs::disk().open(path.data(), {.access = fs::Access::kRead, .sharing = fs::Sharing::kRead,
+                                     .disposition = fs::Disposition::kOpenExisting, .hint = wad_hint});
+    file::make_disk_path(path, R"(streams\pcm\pcm.dat)");
+    fs::DiskFile* index = fs::disk().open(path.data(), {.access = fs::Access::kRead, .sharing = fs::Sharing::kRead,
+                                         .disposition = fs::Disposition::kOpenExisting, .hint = fs::Hint::kSequential});
     std::vector<WadEntry> found;
     if (index != fs::no_file()) {
         // Not original - the index read whole and through stream_index_format.h: a count past the entries the file
@@ -433,24 +470,23 @@ void init_platform()
     wad_entries() = static_cast<WadEntry*>(memory::alloc(bytes));
     std::copy(found.begin(), found.end(), wad_entries());
     wad_entry_count() = static_cast<uint32_t>(found.size());
-    // Sorted by checksum for find_wad_entry (an exchange sort). NOT ORIGINAL (round T1VOICE): a checksum's entries
+    // Sorted by checksum for find_wad_entry. NOT ORIGINAL (round T1VOICE): a checksum's entries
     // (the game's and packs' of one name) by pack after it - the game's own first, then the packs in folder order.
     const std::span<WadEntry> entries = wad_entry_run();
-    const auto after = [](const WadEntry& a, const WadEntry& b) {
-        return a.checksum != b.checksum ? a.checksum > b.checksum : a.pack > b.pack;
+    const auto before = [](const WadEntry& a, const WadEntry& b) {
+        return a.checksum != b.checksum ? a.checksum < b.checksum : a.pack < b.pack;
     };
-    for (uint32_t i = 0; i < wad_entry_count(); ++i) {
-        for (uint32_t j = i + 1; j < wad_entry_count(); ++j) {
-            if (after(core::at(entries, i), core::at(entries, j))) {
-                std::swap(core::at(entries, i), core::at(entries, j));
-            }
-        }
-    }
-    if (!thread_handle()) {
-        DWORD id = 0;
-        thread_handle() = CreateThread(nullptr, 0, stream_thread, nullptr, 0, &id);
-        SetThreadPriority(thread_handle(), THREAD_PRIORITY_ABOVE_NORMAL);
-    }
+    std::ranges::sort(entries, before);
+    get_log("audio: indexed %u streams from pcm.wad", wad_entry_count());
+#ifdef THUG2_IOS_LEGACY
+    stream_io_state().stopping.store(false);
+    stream_io_state().worker = std::thread(stream_thread);
+#else
+    stream_io_state().worker = std::jthread(stream_thread);
+#endif
+#ifdef _WIN32
+    SetThreadPriority(stream_io_state().worker.native_handle(), THREAD_PRIORITY_ABOVE_NORMAL);
+#endif
 }
 
 // --- pcm.wad's index ---------------------------------------------------------------------------------------
@@ -500,7 +536,7 @@ void prefer_stream_packs(std::span<const std::string> folders)
     std::string named;
     for (const std::string& folder : folders) {
         for (uint32_t pack = 1; pack < pack_folders().size(); ++pack) {
-            if (_stricmp(core::at(pack_folders(), pack).c_str(), folder.c_str()) == 0) {
+            if (text::compare_caseless(core::at(pack_folders(), pack).c_str(), folder.c_str()) == 0) {
                 packs.push_back(pack);
                 named += (named.empty() ? "" : ", ") + folder;
             }
@@ -602,6 +638,7 @@ bool stream_preload_done(int slot) { return prefetch_complete(core::at(stream_sl
 // 0x004532C0
 void pause_streams(bool pause, int which)
 {
+    std::lock_guard lock(stream_mutex());
     if (which == 1) {
         StreamSlot& music = music_slot();
         music.set_paused(pause);
@@ -664,7 +701,7 @@ void hold_streams(bool hold)
 // 0x00453940
 int update_streams()
 {
-    WaitForSingleObject(stream_lock(), INFINITE);
+    std::lock_guard lock(stream_mutex());
     if (get_over(music_slot())) {
         music_slot().dealloc();
     }
@@ -673,7 +710,6 @@ int update_streams()
             core::at(stream_slots(), i).dealloc();
         }
     }
-    ReleaseMutex(stream_lock());
     return 0;
 }
 
@@ -706,6 +742,12 @@ int user_soundtrack_tracks(int index)
 namespace audio {
 
 // 0x006409D0 (a static initialiser): the streams' lock, a mutex nobody owns.
-void create_stream_lock() { wad_state().set_stream_lock(CreateMutexA(nullptr, FALSE, nullptr)); }
+std::recursive_mutex& stream_mutex()
+{
+    static core::NoDestroy<std::recursive_mutex> mutex;
+    return mutex.get();
+}
+
+void create_stream_lock() { (void)stream_mutex(); }
 
 } // namespace audio

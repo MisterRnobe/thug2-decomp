@@ -3,8 +3,11 @@
 
 #include "game/online/service.h"
 #include "platform/gamespy.h"
+#include "platform/run_log.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -89,6 +92,7 @@ void ghttp_cancel_request(int request) { game_spy::http_cancel_request(request);
 void ghttp_cleanup() { game_spy::http_cleanup(); }
 
 // A download thread, started suspended so that the manager knows its id first. (The handle is never closed.)
+#ifdef _WIN32
 void start_thread(online::Hub* manager, LPTHREAD_START_ROUTINE thread)
 {
     DWORD id = 0;
@@ -96,6 +100,14 @@ void start_thread(online::Hub* manager, LPTHREAD_START_ROUTINE thread)
     manager->set_room_id(id); // (+0x9950 = id)
     ResumeThread(handle);
 }
+
+#else
+void start_thread(online::Hub* manager, unsigned long (*start)(void*))
+{
+    // These functions submit nonblocking HTTP requests. The service task pumps them each frame.
+    start(manager);
+}
+#endif
 
 // "No servers found" (the lobby list is empty).
 void show_no_servers()
@@ -137,9 +149,11 @@ void service_task(tasks::Task<online::Hub>* task)
         manager->service().assign_service_state(online::ServiceState::kAvailabilityAnswer);
         gsi_start_available_check("mototrax");
         break;
-    case online::ServiceState::kAvailabilityAnswer: // the availability check's answer
+    case online::ServiceState::kAvailabilityAnswer: { // the availability check's answer
         push_internet_heap();
-        switch (gsi_available_check_think()) {
+        const int result = gsi_available_check_think();
+        if (result != 0) get_log("GameSpy: menu availability result %d", result);
+        switch (result) {
         case 1: // available
             manager->news().set_services_available(true);
             launch_script(kRetrieveMotd);
@@ -159,6 +173,7 @@ void service_task(tasks::Task<online::Hub>* task)
         }
         pop_heap();
         break;
+    }
     case online::ServiceState::kNewsMessage:
     case online::ServiceState::kNewsMessageRetry: { // the news: a message (with the count of messages, if any), then the download thread
         freeze_stream(1);

@@ -1,4 +1,5 @@
 #include "engine/file/archive_folder.h"
+#include "base/core/str.h"
 
 #include <algorithm>
 #include <cstring>
@@ -98,7 +99,7 @@ bool build(const char* path, int language, std::vector<uint8_t>* image)
     std::vector<std::string> names;
     collect(folder, "", &names);
     std::ranges::sort(names,
-                      [](const std::string& a, const std::string& b) { return _stricmp(a.c_str(), b.c_str()) < 0; });
+                      [](const std::string& a, const std::string& b) { return text::compare_caseless(a.c_str(), b.c_str()) < 0; });
 
     image->clear();
     image->resize(12);

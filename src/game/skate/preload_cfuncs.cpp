@@ -1,3 +1,4 @@
+#include "base/core/str.h"
 // Script commands preloading what the level's nodes and the pedestrians use (see preload_cfuncs.h).
 
 #include "game/skate/preload_cfuncs.h"
@@ -401,7 +402,7 @@ void preload_node_model(script::Struct* node)
         return;
     }
     node->fetch_text(kModel, &model, 1);
-    if (_stricmp("none", model) == 0) {
+    if (text::compare_caseless("none", model) == 0) {
         return;
     }
     text::Chars path;

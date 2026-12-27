@@ -42,8 +42,7 @@ uint32_t type_from_letter(char letter);
 int icon_space_required(uint32_t type);
 // 0x005A6210: the global integer VERSION_<type> (-1 for an unknown type).
 int type_version(uint32_t type);
-// 0x005A62A0: "Save/<name>.<extension>" in a shared buffer (0x007CECE8; left as
-// it was for an unknown type), which is returned.
+// 0x005A62A0: "Save/<name>.<extension>" in a shared buffer, or an empty string for an invalid name or type.
 const char* get_type_file_name(uint32_t type, const char* name);
 // 0x005A6390: "/<folder><file name>" (the console builds' save folder,
 // 0x005B5F10). Returns sprintf's count.

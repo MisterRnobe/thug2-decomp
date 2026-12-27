@@ -1,8 +1,11 @@
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // Serial I/O: the controller ports' devices, the keyboard's state and the device manager's lifetime.
 // Contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md (PartyMod's changes in it).
 
 #include "engine/pad_input/device.h"
-#include <windows.h>
+#include <SDL3/SDL_keyboard.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -195,6 +198,9 @@ InputPort::~InputPort()
 // nothing pressed (original behaviour: they always read).
 void InputPort::work_on(int /*unused*/)
 {
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::input);
+#endif
     capabilities_ = 3;
     rumble_motor_count_ = 2;
     core::at(rumble_cap_, 0) = kFullRumble;
@@ -503,7 +509,7 @@ void key_input(KeyEvent key_event)
     case '\b':
         key = kTypedBackspace;
         break; // Backspace
-    case VK_ESCAPE: // Escape (not its auto-repeats)
+    case '\x1b': // Escape (not its auto-repeats)
         if ((flags & kKeyRepeatFlag) != 0) {
             queue = false;
         } else {
@@ -553,12 +559,6 @@ void convert_key_name(int code)
     THUG2_MSVC_WARNING(suppress : 4996) // (as the original: the C runtime's conversion, at most 256 bytes)
     std::wcstombs(name_buffer().data(), key_name_w(code), kNameBytes);
     core::at(name_buffer(), kNameLastIndex) = '\0';
-}
-
-// The character a key (by scan code) types, for the menu hints.
-char key_char(UINT scan_code)
-{
-    return static_cast<char>(MapVirtualKeyA(MapVirtualKeyA(scan_code, MAPVK_VSC_TO_VK), MAPVK_VK_TO_CHAR));
 }
 
 // The key code shown for a button: in a menu (outside the park editor's piece menu, not typing)...
@@ -694,12 +694,11 @@ const char* get_button_key_name(int button)
     }
     if (menu_keys && (button == kButtonKeyPairSX || button == kButtonKeyPairZC)) {
         // the two keys' characters: "S/X" or "Z/C" on a QWERTY keyboard
-        const char first = key_char(button == 0x14 ? 0x1F : 0x2C);
-        const char second = key_char(button == 0x14 ? 0x2D : 0x2E);
-        core::at(key_name_result(), 0) = first;
-        core::at(key_name_result(), 1) = '/';
-        core::at(key_name_result(), 2) = second;
-        core::at(key_name_result(), 3) = '\0';
+        const bool sx = button == kButtonKeyPairSX;
+        const auto first = SDL_GetKeyFromScancode(sx ? SDL_SCANCODE_S : SDL_SCANCODE_Z, SDL_KMOD_NONE, false);
+        const auto second = SDL_GetKeyFromScancode(sx ? SDL_SCANCODE_X : SDL_SCANCODE_C, SDL_KMOD_NONE, false);
+        const std::string first_name = SDL_GetKeyName(first);
+        text::format_to(key_name_result(), "%s/%s", first_name.c_str(), SDL_GetKeyName(second));
     }
     return key_name_result().data();
 }
@@ -747,23 +746,23 @@ void special_key_input(KeyEvent key_event)
     if (flags < 0) {
         return;
     }
-    if (server_list && key == VK_F5) {
+    if (server_list && key == SDLK_F5) {
         script::launch_script("refresh_chosen", nullptr, nullptr, false);
         return;
     }
     int queued = 0;
     if (in_menu()) {
         switch (key) {
-        case VK_DOWN:
+        case SDLK_DOWN:
             queued = kQueuedCursorDown;
             break;
-        case VK_UP:
+        case SDLK_UP:
             queued = kQueuedCursorUp;
             break;
-        case VK_LEFT:
+        case SDLK_LEFT:
             queued = kQueuedCursorLeft;
             break;
-        case VK_RIGHT:
+        case SDLK_RIGHT:
             queued = kQueuedCursorRight;
             break;
         default:
@@ -771,16 +770,16 @@ void special_key_input(KeyEvent key_event)
         }
     } else {
         switch (key) {
-        case VK_F1:
+        case SDLK_F1:
             queued = kQueuedChatF1;
             break;
-        case VK_F2:
+        case SDLK_F2:
             queued = kQueuedChatF2;
             break;
-        case VK_F3:
+        case SDLK_F3:
             queued = kQueuedChatF3;
             break;
-        case VK_F4:
+        case SDLK_F4:
             queued = kQueuedChatF4;
             break;
         default:

@@ -101,3 +101,7 @@ add_library(thug2_render_pc STATIC
 # imgui: the loading console's panel (loading_console_panel.cpp: its font atlas) and the editor mode's loading dialog
 # (loading_dialog_panel.cpp: its fonts and draw list)
 target_link_libraries(thug2_render_pc PUBLIC thug2_engine PRIVATE imgui)
+
+if(APPLE)
+    target_link_libraries(thug2_render_pc PRIVATE "-framework CoreText" "-framework CoreGraphics")
+endif()

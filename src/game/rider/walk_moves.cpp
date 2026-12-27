@@ -1,3 +1,6 @@
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The Walk component's update and moves (GameObjects::FootMovement, 0x00529F80-0x0052D6A0): see walk_physics.h. From the
 // disassembly: the x87 arithmetic is followed where it keeps values unrounded (doubles here) and where it stores
 // them (floats).
@@ -593,6 +596,9 @@ void FootMovement::tick_frame()
         WalkFrame(WalkFrame&&) = delete;
         WalkFrame& operator=(WalkFrame&&) = delete;
     } const observed(core_physics_);
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::movement);
+#endif
     if (jump_held_ && (input_->pad_primary().stick_click_left().held_down() == 0U)) {
         jump_held_ = false;
     }

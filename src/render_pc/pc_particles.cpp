@@ -1,3 +1,6 @@
+#ifdef IPAD_WATER_SNAPSHOT
+#include "render_mobile/water_snapshot.h"
+#endif
 // The PC particle systems: see pc_particles.h.
 
 #include "render_pc/pc_particles.h"
@@ -22,6 +25,12 @@
 #include "render_pc/dynamic_vertices.h"
 #include "render_pc/rt_apart.h"
 #include "engine/gfx/gpu.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/mobile_particles.h"
+#include "render_mobile/water_ribbon.h"
+#include "render_mobile/particle_renderer.h"
+#include "engine/gfx/render_camera.h"
+#endif
 #include "engine/gfx/gpu_handles.h"
 #include "engine/gfx/mesh_formats.h"
 #include "engine/sys/stopwatch.h"
@@ -260,7 +269,10 @@ gsl::owner<Sparkle*> PcParticleManager::create_system() { return new PcParticleS
 // 0x004BC250
 void PcParticleSystem::initialise()
 {
-    args().rate() = static_cast<float>(X87(args().rate()) * kBurstRateScale); // (0x0064A4EC)
+    args().rate() = static_cast<float>(static_cast<double>(args().rate()) * kBurstRateScale); // (0x0064A4EC)
+#ifdef THUG2_IOS_LEGACY
+    aggregateDraw = false;
+#endif
     capacity = kBurstCapacity;
     live = 0;
     bursts = static_cast<ParticleBurst*>(memory::alloc(kBurstArrayBytes));
@@ -394,7 +406,22 @@ bool PcParticleSystem::age_out_oldest()
             }
         } else {
             ParticleBurst* burst = oldest;
-            burst->age = static_cast<float>(burst->age - (X87(gone) * burst->period));
+            burst->age = static_cast<float>(burst->age - (static_cast<double>(gone) * burst->period));
+#ifdef THUG2_IOS_LEGACY
+            // Only independent sprites consume spread seeds. Keep the emission
+            // envelope for fades, rate changes and script is_emitting() queries.
+            // Switching back to sprites resumes the last spread sequence.
+            if (aggregateDraw && mobile_particles::useMobileRenderer()) {
+#ifdef IPAD_MIST_COMPARE
+                if (mobile_particles::measureAggregate) {
+                    mobile_particles::expired += gone;
+                    if (mobile_particles::skipSpread) mobile_particles::skipped += gone;
+                }
+                if (mobile_particles::skipSpread)
+#endif
+                    return false;
+            }
+#endif
             get_skip(*oldest, gone);
         }
     }
@@ -426,6 +453,10 @@ void PcParticleSystem::advance_bursts(bool advance)
 
 void PcParticleSystem::draw()
 {
+#ifdef IPAD_ISOLATE
+    mobile_particles::CannonProbe probe{args().label(),args().texture()};
+    if(probe.skip())return;
+#endif
     // (not original: the bursts as advance_bursts left them this step - the original's draw advanced them first)
     if (live == 0) {
         return;
@@ -439,6 +470,17 @@ void PcParticleSystem::draw()
         }
     }
 
+#ifdef IPAD_WATER_LAYERS
+    using mobile_particles::WaterPass;
+    if (mobile_particles::waterPass == WaterPass::ribbons && mobile_particles::sprayDivisor(args().label()) != 0)
+        return;
+#endif
+#ifdef THUG2_IOS_LEGACY
+    const bool mobileBatch = mobile_particles::useMobileRenderer() && !args().local_positions();
+    const auto& camera = renderer().render_camera();
+    if (mobileBatch && mobile_range::outside(camera.position, {bound_ball().x, bound_ball().y, bound_ball().z}, bound_ball().w))
+        return;
+#endif
     set_material_states(material);
     change_material_layer(material, 0);
     std::array<float, 3> right{};
@@ -454,14 +496,166 @@ void PcParticleSystem::draw()
         }
     }
 
+#ifdef THUG2_IOS_LEGACY
+    using mobile_particles::Mist;
+    const auto mist = mobileBatch ? mobile_particles::mistFor(args().label(),args().texture(),core::at(args().extent(),0)) : Mist::none;
+#ifdef IPAD_MIST_COMPARE
+    const auto activeMist = mobile_particles::simplifyMist ? mist : Mist::none;
+    if (activeMist==Mist::vent && mobile_particles::ventTest==mobile_particles::VentTest::off) return;
+#else
+    const auto activeMist = mist;
+#endif
+    auto divisor = mobile_particles::sprayDivisor(args().label());
+    if (activeMist == Mist::jet) divisor = 0;
+    if (activeMist == Mist::drops) divisor = args().label()==0x893ab41au ? 16 : 3;
+    const auto effect = mobileBatch && divisor != 0 ? mobile_particles::prepareEffect(args().texture())
+                                                    : mobile_particles::EffectClip{};
+    auto cluster = effect ? mobile_particles::clusterFor(args().label(),args().texture())
+                                : mobile_particles::Cluster::none;
+    if (effect && activeMist==Mist::vent) cluster=mobile_particles::Cluster::vent;
+    if (effect && activeMist==Mist::splash) cluster=mobile_particles::Cluster::splash;
+    // Local NewFlat positions are already transformed by update_path().
+    // A prepared tile replaces a whole source, never individual debris.
+    const auto plume = mobile_particles::useMobileRenderer() && divisor==1 &&
+        cluster==mobile_particles::Cluster::none && mist==Mist::none
+        ? mobile_particles::preparePlume(args().label(),args().texture()) : mobile_particles::PlumeRule{};
+    bool usePlume = plume.layers!=0;
+#ifdef IPAD_MIST_COMPARE
+    usePlume &= mobile_particles::enablePlumes;
+#endif
+    // Thin jets leave gaps between billboards. Use the continuous strip,
+    // preserving the source sprite path if the spray texture is unavailable.
+    if (usePlume && plume.jet) {
+        usePlume=false;
+        if (mobile_particles::prepareSpray()) divisor=0;
+    }
+    aggregateDraw = divisor == 0;
+    const mobile_particles::BillboardBatch batch{camera.position, camera.backward, right, u, args().blend_mode(), divisor > 1};
+#ifdef IPAD_WATER_SNAPSHOT
+    water_snapshot::label = args().label();
+    water_snapshot::texture = args().texture();
+    water_snapshot::ribbon = divisor == 0;
+#endif
+#endif
+    auto submit = [&](GpuVertexBuffer* buffer, uint32_t first_vertex, uint32_t quads, [[maybe_unused]] bool animated=false, [[maybe_unused]] bool composite=false) {
+        os_layer::unlock_dynamic_vertices(quads * 4, sizeof(ParticleVertex));
+#ifdef THUG2_IOS_LEGACY
+        if (!quads) return;
+        static_assert(sizeof(ParticleVertex) == 24);
+        using mobile_particles::Atlas;
+        const auto atlas = animated ? Atlas::water : (effect || composite) ? Atlas::effects : Atlas::original;
+#ifdef IPAD_MIST_COMPARE
+        if (mobile_particles::comparePlumes && plume.layers)
+            mobile_particles::effectQuads[plume.clip.row==22 ? 0 : 1]+=quads;
+        if (mist!=Mist::none) {
+            const unsigned slot = mist==Mist::vent ? 0 : mist==Mist::jet ? 1 : 2;
+            mobile_particles::effectQuads[slot]+=quads;
+        }
+#elif defined(IPAD_EFFECT_COMPARE)
+        if (cluster != mobile_particles::Cluster::none) {
+            const unsigned slot = cluster == mobile_particles::Cluster::smoke ? 1 :
+                                  cluster == mobile_particles::Cluster::steam ? 2 : 0;
+            mobile_particles::effectQuads[slot] += quads;
+        }
+#endif
+        // Preserve the dedicated dam/torch/cloud passes. Local systems already
+        // supply transformed vertices here, so they can share the same packer.
+        if (!composite && (divisor == 1 || args().label()==mobile_particles::damFoam) &&
+            cluster == mobile_particles::Cluster::none &&
+            mobile_particles::draw_grouped(buffer,first_vertex,quads,sizeof(ParticleVertex),
+                mobile_particles::GroupShape::sprites,1,args().texture(),bool(effect))) {
+            rt_apart::quads_drawn(first_vertex, quads * 2);
+            return;
+        }
+#ifdef IPAD_MIST_COMPARE
+        mobile_particles::ventDraw = cluster==mobile_particles::Cluster::vent;
+#endif
+        const bool submitted = mobile_particles::draw_quads(buffer, first_vertex, quads, atlas);
+#ifdef IPAD_MIST_COMPARE
+        mobile_particles::ventDraw = false;
+#endif
+        if (!submitted)
+#endif
+        {
+            gpu().set_stream_source(0, buffer, 0, sizeof(ParticleVertex));
+            gpu().set_indices(quad_index_buffer());
+            gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, quads * 4, 0, quads * 2);
+        }
+        rt_apart::quads_drawn(first_vertex, quads * 2); // (not original - round PG: kept for the rays)
+    };
     const std::span<ParticleBurst> ring = burst_ring();
     auto place = static_cast<std::size_t>(oldest - ring.data());
+#ifdef THUG2_IOS_LEGACY
+    if ((usePlume || cluster != mobile_particles::Cluster::none)
+#ifdef IPAD_EFFECT_COMPARE
+        && mobile_particles::mergeEffects
+#endif
+    ) {
+        const float life = args().lifetime();
+        float start = life, end = 0;
+        unsigned population = 0;
+        auto cursor = place;
+        for (int i=0; i<live; ++i) {
+            if (cursor == ring.size()) cursor = 0;
+            const auto& burst = core::at(ring,cursor++);
+            if (burst.count <= 0) continue;
+            population += unsigned(burst.count);
+            start = std::min(start,std::max(0.f,burst.age-burst.count*burst.period));
+            end = std::max(end,std::min(life,burst.age));
+        }
+        GpuVertexBuffer* buffer = nullptr;
+        uint32_t first = 0, room = 0;
+        const unsigned needed = 4*(plume.layers ? plume.layers : mobile_particles::layerCount(cluster));
+        auto* vertices = static_cast<ParticleVertex*>(os_layer::lock_dynamic_vertices(
+            needed,sizeof(ParticleVertex),&buffer,{.first_vertex_=&first,.room=&room}));
+        if (room >= needed) {
+            aggregateDraw = true;
+            const auto quads = plume.layers
+                ? batch.plume(vertices,plume,path,spread,start,end,life,frame_clock::get_time(),
+                              args().shade(),args().colour_use_mid() ? args().colour_mid_percent()*.01f : 0.f,
+                              population)
+                : batch.cluster(vertices,cluster,path,spread,start,end,life,
+                                frame_clock::get_time(),args().label(),args().shade());
+            submit(buffer,first,quads,false,plume.layers!=0);
+            return;
+        }
+        os_layer::unlock_dynamic_vertices(0,sizeof(ParticleVertex));
+    }
+#endif
     for (int particle = 0; particle < live; ++particle, ++place) {
         if (place == ring.size()) {
             place = 0;
         }
         const ParticleBurst* burst = &core::at(ring, place);
-        auto colour_mid = static_cast<float>(X87(args().colour_mid_percent()) * kPercentToFraction * args().lifetime());
+#ifdef THUG2_IOS_LEGACY
+        if (divisor == 0) {
+            const float life = args().lifetime();
+            const float end = std::min(life, burst->age);
+            const float start = std::max(0.f, burst->age - burst->count * burst->period);
+            if (start >= end) continue;
+            GpuVertexBuffer* buffer = nullptr;
+            uint32_t first = 0, room = 0;
+            constexpr auto segments = mobile_particles::waterSegments;
+            auto* vertices = static_cast<ParticleVertex*>(os_layer::lock_dynamic_vertices(
+                4 * segments, sizeof(ParticleVertex), &buffer, {.first_vertex_ = &first, .room = &room}));
+            if (room < 4 * segments) {
+                os_layer::unlock_dynamic_vertices(0, sizeof(ParticleVertex));
+                continue;
+            }
+            const auto& shade = core::at(args().shade(), 0);
+            const uint32_t rgb = (uint32_t(shade[0]) << 16) | (uint32_t(shade[1]) << 8) | shade[2];
+            const float phase = ((frame_clock::get_time() + args().label() % 500u) % 500u) / 250.f;
+            const bool animated = mobile_particles::sprayVariant && mobile_particles::prepareSpray();
+            const auto frame = animated ? mobile_particles::sprayFrame(frame_clock::get_time(), args().label()) : 32u;
+            const float width = plume.jet ? 1.45f :
+                                animated && mobile_particles::sprayVariant == 12 ? 1.6f : 1.f;
+            mobile_particles::waterRibbon(vertices, path, spread, right, u, start, end, life, phase, rgb, frame, width);
+            mobile_particles::sprites += segments;
+            submit(buffer, first, segments, animated);
+            continue;
+        }
+#endif
+        auto colour_mid = static_cast<float>(static_cast<double>(args().colour_mid_percent()) * kPercentToFraction * args().lifetime());
         float age = burst->age;
         random_a() = core::at(burst->seed, 0);
         random_b() = core::at(burst->seed, 1);
@@ -497,6 +691,15 @@ void PcParticleSystem::draw()
                     random_b() = bb;
                     random_c() = seed_c;
 
+#ifdef THUG2_IOS_LEGACY
+                    // Retain a stable subset as the oldest particle leaves the ring.
+                    // Always advance all four random draws and the logical clock.
+                    if (!mobile_particles::keepDrop(seed_a, divisor)) {
+                        age_now -= burst->period;
+                        if (++index >= burst->count) break;
+                        continue;
+                    }
+#endif
                     // The colour: start to end, or through the mid.
                     const std::array<float, 4>* from = &core::at(colour_table, 0);
                     const std::array<float, 4>* to = &core::at(colour_table, 2);
@@ -520,12 +723,28 @@ void PcParticleSystem::draw()
                                    kByteMaxFloat)) &
                                kByteMask;
                     };
-                    const uint32_t alpha = channel(3);
+                    uint32_t alpha = channel(3);
+#ifdef THUG2_IOS_LEGACY
+                    // Compensate for lost translucent layers without altering RGB.
+                    if (divisor > 1) alpha = std::min(255u, alpha * 2u);
+#endif
                     const uint32_t red = channel(0);
                     const uint32_t green = channel(1);
                     const uint32_t blue = channel(2);
                     const uint32_t colour = alpha << 24 | red << 16 | green << 8 | blue;
 
+#ifdef THUG2_IOS_LEGACY
+                    if (mobileBatch) {
+                        if (batch.write(locked + 4*quads, path, spread, static_cast<float>(age_now),
+                                        {static_cast<float>(s1), s2, static_cast<float>(s3), s4}, colour)) {
+                            if (effect) effect.map(locked + 4*quads,static_cast<float>(age_now),seed_a);
+                            ++quads;
+                        }
+                        age_now -= burst->period;
+                        if (++index >= burst->count || quads >= room) break;
+                        continue;
+                    }
+#endif
                     // The spread at t, times its random numbers.
                     auto spread_x = static_cast<float>(
                         X87(static_cast<float>((age_now * spread.b.x) + spread.a.x)) +
@@ -559,7 +778,11 @@ void PcParticleSystem::draw()
                     auto centre_x = static_cast<float>(X87(path_x) + offset_x);
                     auto centre_y = static_cast<float>(path_y + offset_y);
                     auto centre_z = static_cast<float>(path_z + offset_z);
-                    const X87 size = X87(path_w) + offset_w;
+                    double size = static_cast<double>(X87(path_w) + offset_w);
+#ifdef THUG2_IOS_LEGACY
+                    size *= mobile_particles::scale(renderer().render_camera().position, centre_x, centre_y, centre_z,
+                                                    static_cast<float>(size), static_cast<float>(size), divisor > 1);
+#endif
 
                     // The quad: (centre - r - ... ) corners, its texture 0..1.
                     const X87 across_x = core::at(right, 0) * size;
@@ -605,12 +828,8 @@ void PcParticleSystem::draw()
                 }
                 age = static_cast<float>(age_now);
             }
-            remaining -= static_cast<int>(quads);
-            os_layer::unlock_dynamic_vertices(quads * 4, sizeof(ParticleVertex));
-            gpu().set_stream_source(0, buffer, 0, sizeof(ParticleVertex));
-            gpu().set_indices(quad_index_buffer());
-            gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, quads * 4, 0, quads * 2);
-            rt_apart::quads_drawn(first_vertex, quads * 2); // (not original - round PG: kept for the rays)
+            remaining = burst->count - index;
+            submit(buffer, first_vertex, quads);
         }
     }
 }

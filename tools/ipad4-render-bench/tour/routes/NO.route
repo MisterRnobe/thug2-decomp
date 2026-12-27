@@ -1,0 +1,24 @@
+NO
+Trace_TRG_restart_player1 0 0 2105 0
+Trace_TRG_restart_church 0 9 3034 -168
+Trace_TRG_CTF_Restart_Yellow -440 576 947 155
+Trace_TRG_Team_Restart 0 -18 695 -180
+Trace_TRG_tele_D_down -234 -18 144 121
+Trace_TRG_Restart_BeatBox 511 718 345 -123
+Trace_TRG_CTF_Restart_Green 1333 456 1268 132
+Trace_TRG_restart_natchez 2743 30 7 -124
+Trace_TRG_Restart_Arcade 1751 478 -656 -140
+Trace_TRG_CTF_Restart_Red 890 576 -1260 178
+Trace_TRG_Restart_Equalizer_Intro -200 1 -1888 -78
+Trace_TRG_Restart_Graveyard 1 6 -2611 180
+Trace_TRG_restart_event 1 -66 -3181 -53
+Trace_TRG_Restart_Elevator -1258 0 -2233 1
+Trace_TRG_restart_streetA -2564 0 -2031 11
+Trace_TRG_restart_streetB -2183 0 5 8
+Trace_TRG_Restart_Billboard -2127 982 385 140
+Trace_TRG_Restart_SpineTingler -1377 864 -520 174
+Trace_TRG_CTF_Restart_Blue -633 572 -1084 -133
+Trace_TRG_Restart_Jester_Found -1555 96 1309 -52
+Trace_TRG_restart_streetC -2564 0 2087 137
+Trace_ParticleBox_04 1796 105 -2557 145
+Trace_TRG_restart_swamp 1 -16 -5305 0

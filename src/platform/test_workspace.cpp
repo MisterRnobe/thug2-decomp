@@ -2,7 +2,8 @@
 
 #include "platform/test_workspace.h"
 
-#include <windows.h>
+#include <SDL3/SDL_filesystem.h>
+
 
 #include <cstddef>
 #include <string>
@@ -24,23 +25,10 @@ BatchEnd& batch_end()
     return end;
 }
 
-constexpr const wchar_t* kWorkspaceMarker = L"thug2-decomp-always-muted";
-
 bool marker_beside_exe()
 {
-    std::wstring path(MAX_PATH, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length == 0 || length >= path.size()) {
-        return false;
-    }
-    path.resize(length);
-    const size_t slash = path.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) {
-        return false;
-    }
-    path.resize(slash + 1);
-    path += kWorkspaceMarker;
-    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const char* base = SDL_GetBasePath();
+    return base && SDL_GetPathInfo((std::string(base) + "thug2-decomp-always-muted").c_str(), nullptr);
 }
 
 } // namespace

@@ -2021,7 +2021,8 @@ void Rider::check_layout()
         FieldAt{.now = sizeof(Rider), .original = 0x324, .smaller_by = 4},
     };
     static_assert(core::layout_32bit(std::ranges::all_of(kLayout, [](const FieldAt& field) {
-                      return field.now + field.smaller_by == field.original;
+                      // Account for the new GameEntity first-update state before Rider's fields.
+                      return field.now + field.smaller_by == field.original + sizeof(GameEntity) - 0x108;
                   })),
                   "layout must match the original's, but for the smaller members");
 }

@@ -2,6 +2,22 @@
 cmake_minimum_required(VERSION 3.27)
 project(thug2_decomp LANGUAGES C CXX)
 
+set(THUG2_PLUGIN_FINGERPRINT "${CMAKE_BINARY_DIR}/generated/plugin_fingerprint.h")
+add_custom_target(plugin_fingerprint
+    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DOUTPUT=${THUG2_PLUGIN_FINGERPRINT}
+            -P "${CMAKE_SOURCE_DIR}/cmake/plugin_fingerprint.cmake"
+    BYPRODUCTS "${THUG2_PLUGIN_FINGERPRINT}"
+    COMMENT "Fingerprinting the engine interface the plugins are built against")
+
+if(IOS)
+    include(cmake/ipad4.cmake)
+    return()
+endif()
+if(APPLE)
+    include(cmake/macos.cmake)
+    return()
+endif()
+
 # The architecture: x86, the game's own (32-bit), or x64, the 64-bit build being ported (docs/design/x64-port.md).
 # THUG2_ARCH also names the third-party packages' folders (SDL3's lib/<arch>, D3DX9's lib/<arch> and bin/<arch>).
 if(CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -134,20 +150,7 @@ set_target_properties(d3dx9 PROPERTIES
 # Our UI layers (the level editor's src/editor/level_editor_ui*.cpp, the new front end's src/frontend/new_frontend*.cpp):
 # the core (imgui), and the official SDL3 platform backend with the Direct3D 9 renderer backend (imgui_backends: the
 # graphics backend's - only gpu_d3d9/d3d9_ui_backend.cpp includes their headers; render::UiBackend).
-FetchContent_Declare(imgui
-    URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b-docking.tar.gz
-    URL_HASH SHA256=466fdef9b18de15f0bb6e288e3d00ffa3d82200ec458ce5e4f724a161d9528a5
-    # (the files dated when they are unpacked, not as in the archive: a new version is then newer than what an existing
-    # build compiled from the old one, so everything that includes ImGui is rebuilt)
-    DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
-FetchContent_MakeAvailable(imgui)
-add_library(imgui STATIC
-    ${imgui_SOURCE_DIR}/imgui.cpp
-    ${imgui_SOURCE_DIR}/imgui_draw.cpp
-    ${imgui_SOURCE_DIR}/imgui_tables.cpp
-    ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
-target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR})
-target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEFAULT_FONT)
+include(cmake/imgui.cmake)
 # One ImGui for the exe and its plugins (one context, GImGui, and one font atlas, which the new front end shares): built
 # into the exe, which exports its API (IMGUI_API); a plugin compiles its headers through imgui_import, below.
 target_compile_definitions(imgui PUBLIC "IMGUI_API=__declspec(dllexport)")
@@ -217,16 +220,7 @@ add_library(stb_image STATIC ${CMAKE_BINARY_DIR}/stb_image_impl.cpp)
 target_include_directories(stb_image PUBLIC ${stb_SOURCE_DIR})
 target_compile_options(stb_image PRIVATE /W0)
 
-# --- LZHAM 1.0 (Rich Geldreich; public domain, earlier releases MIT - see THIRD_PARTY_NOTICES.md) -----------------
-# THUGPRO's compression method 3 on the wire (src/engine/net/net_lzham.cpp: the THUGPRO peer mode, register TP-R11):
-# lzham_codec at commit d379b1f (master, LZHAM_DLL_VERSION 0x1010 - the same codec THUGPRO builds in), the codec's
-# own sources compiled here as a static library, single-threaded (no helper threads are ever asked for).
-FetchContent_Declare(lzham
-    URL https://github.com/richgel999/lzham_codec/archive/d379b1f9121e2197881c61cfc4713c78848bdfe7.tar.gz
-    URL_HASH SHA256=34931869697f2afb6d5880438ca313f61ddb6cb4c8fcea947cad1aaaf88dd8c2
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    SOURCE_SUBDIR no-cmake) # sources only: the codec's own CMake files are for gcc
-FetchContent_MakeAvailable(lzham)
+include(cmake/lzham.cmake)
 
 # --- Vulkan (the Vulkan renderer, src/gpu_vulkan: docs/design/vulkan.md; see THIRD_PARTY_NOTICES.md) ----------
 # Fetched and pinned like the others; no Vulkan SDK is needed to build. The Vulkan loader is the system's
@@ -248,20 +242,6 @@ thug2_builds(gamespy_sdk THUG2_GAMESPY_SDK)
 if(THUG2_GAMESPY_SDK)
     include(cmake/gamespy_sdk.cmake)
 endif()
-file(GLOB LZHAM_DECOMP_SOURCES ${lzham_SOURCE_DIR}/lzhamdecomp/*.cpp)
-add_library(lzham STATIC
-    ${LZHAM_DECOMP_SOURCES}
-    ${lzham_SOURCE_DIR}/lzhamcomp/lzham_lzbase.cpp
-    ${lzham_SOURCE_DIR}/lzhamcomp/lzham_lzcomp.cpp
-    ${lzham_SOURCE_DIR}/lzhamcomp/lzham_lzcomp_internal.cpp
-    ${lzham_SOURCE_DIR}/lzhamcomp/lzham_lzcomp_state.cpp
-    ${lzham_SOURCE_DIR}/lzhamcomp/lzham_match_accel.cpp
-    ${lzham_SOURCE_DIR}/lzhamcomp/lzham_win32_threading.cpp
-    ${lzham_SOURCE_DIR}/lzhamlib/lzham_lib.cpp)
-target_include_directories(lzham PUBLIC ${lzham_SOURCE_DIR}/include
-    PRIVATE ${lzham_SOURCE_DIR}/lzhamdecomp ${lzham_SOURCE_DIR}/lzhamcomp)
-target_compile_options(lzham PRIVATE /W0)
-
 # --- The build's commit (the screenshot sidecar names the exe's source) -------------------------------------------
 set(THUG2_BUILD_INFO "${CMAKE_BINARY_DIR}/generated/build_info.h")
 add_custom_target(build_info
@@ -270,74 +250,14 @@ add_custom_target(build_info
     BYPRODUCTS "${THUG2_BUILD_INFO}"
     COMMENT "Noting the source's commit")
 # The engine interface's fingerprint: the exe loads only a plugin built against the same headers (engine/ext/plugin.h)
-set(THUG2_PLUGIN_FINGERPRINT "${CMAKE_BINARY_DIR}/generated/plugin_fingerprint.h")
-add_custom_target(plugin_fingerprint
-    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DOUTPUT=${THUG2_PLUGIN_FINGERPRINT}
-            -P "${CMAKE_SOURCE_DIR}/cmake/plugin_fingerprint.cmake"
-    BYPRODUCTS "${THUG2_PLUGIN_FINGERPRINT}"
-    COMMENT "Fingerprinting the engine interface the plugins are built against")
+include(cmake/ui_fonts.cmake)
 
-# --- The UI fonts (SIL Open Font License 1.1, see THIRD_PARTY_NOTICES.md) ---------------------------------
-# Inter 4.1 (the UI) and JetBrains Mono 2.304 (numbers, names, checksums): the official release archives, checked
-# against their SHA-256. The TTFs are compressed into the exe at build time with ImGui's own binary_to_compressed_c
-# (stb compression; ImGui decompresses them at start-up) - nothing is added to the game folder. They stay in the exe
-# (src/engine/ui/ui_fonts.cpp), not in the level editor's plugin: the loading console's panel uses them too.
-FetchContent_Declare(font_inter
-    URL https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
-    URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_Declare(font_jetbrains_mono
-    URL https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
-    URL_HASH SHA256=6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(font_inter font_jetbrains_mono)
-add_executable(imgui_binary_to_compressed ${imgui_SOURCE_DIR}/misc/fonts/binary_to_compressed_c.cpp)
-target_compile_options(imgui_binary_to_compressed PRIVATE /W0)
-target_compile_definitions(imgui_binary_to_compressed PRIVATE _CRT_SECURE_NO_WARNINGS)
-set(THUG2_EDITOR_FONTS
-    "Inter_Regular|${font_inter_SOURCE_DIR}/extras/ttf/Inter-Regular.ttf"
-    "Inter_SemiBold|${font_inter_SOURCE_DIR}/extras/ttf/Inter-SemiBold.ttf"
-    "JetBrainsMono_Regular|${font_jetbrains_mono_SOURCE_DIR}/fonts/ttf/JetBrainsMono-Regular.ttf")
-set(THUG2_EDITOR_FONT_INCLUDES "")
-foreach(font IN LISTS THUG2_EDITOR_FONTS)
-    string(REPLACE "|" ";" parts "${font}")
-    list(GET parts 0 symbol)
-    list(GET parts 1 ttf)
-    set(out "${CMAKE_BINARY_DIR}/editor_fonts/${symbol}.inc")
-    add_custom_command(OUTPUT "${out}"
-        COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:imgui_binary_to_compressed> -DINPUT=${ttf} -DSYMBOL=${symbol}
-                -DOUTPUT=${out} -P "${CMAKE_SOURCE_DIR}/cmake/compress_font.cmake"
-        DEPENDS imgui_binary_to_compressed "${ttf}" "${CMAKE_SOURCE_DIR}/cmake/compress_font.cmake"
-        COMMENT "Compressing ${symbol} into the exe")
-    list(APPEND THUG2_EDITOR_FONT_INCLUDES "${out}")
-endforeach()
-add_custom_target(editor_fonts DEPENDS ${THUG2_EDITOR_FONT_INCLUDES})
-
-# --- Microsoft GSL 4.2.0 (MIT; THIRD_PARTY_NOTICES.md) -----------------------------------------------------------
-# The C++ Core Guidelines' support library, header-only: gsl::owner (the ownership mark), gsl::at (indexing checked
-# against the extent - an index out of range ends the game with a report instead of reading past), gsl::narrow.
-FetchContent_Declare(gsl
-    URL https://github.com/microsoft/GSL/archive/refs/tags/v4.2.0.tar.gz
-    URL_HASH SHA256=2c717545a073649126cb99ebd493fa2ae23120077968795d2c69cbab821e4ac6
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-set(GSL_TEST OFF CACHE BOOL "" FORCE)
-set(GSL_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(gsl)
+include(cmake/gsl.cmake)
 
 # --- quickjs-ng 0.17.0 (MIT; THIRD_PARTY_NOTICES.md) ---------------------------------------------------------------
 # The JavaScript engine the TypeScript scripts run in (src/script_qb/ts_bridge.cpp, docs/qb-ts.md "In the game"): its
 # core only, no libc / OS modules. The same pinned release as scripting/ (the standalone runtime and its tests).
-FetchContent_Declare(quickjs
-    URL https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.17.0.tar.gz
-    URL_HASH SHA256=559bc4c420475e55c7ab4510adbc562f55d7524d75e8e89d79ce4bb02f5687d9
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-set(QJS_BUILD_LIBC OFF CACHE BOOL "" FORCE)
-set(QJS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_GetProperties(quickjs)
-if(NOT quickjs_POPULATED)
-    FetchContent_Populate(quickjs)
-    add_subdirectory(${quickjs_SOURCE_DIR} ${quickjs_BINARY_DIR} EXCLUDE_FROM_ALL)
-endif()
+include(cmake/quickjs.cmake)
 
 add_library(thug2_options INTERFACE)
 target_compile_features(thug2_options INTERFACE cxx_std_20)

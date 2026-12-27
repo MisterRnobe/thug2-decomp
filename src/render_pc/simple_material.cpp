@@ -98,6 +98,9 @@ uint32_t blend_mode_from_name(uint32_t checksum)
 // 0x004D9B80
 SimpleMaterial::SimpleMaterial(uint32_t /*unused0*/, uint32_t /*unused1*/, MaterialNames names, int fixed_alpha, uint32_t /*unused5*/, uint32_t /*unused6*/)
 {
+#ifdef THUG2_IOS_LEGACY
+    particleTexture = names.texture;
+#endif
     const auto texture_checksum = names.texture;
     const auto blend_checksum = names.blend;
     // (the texture entry's +0x10: its PC texture, or with flag 1 a pointer to it)

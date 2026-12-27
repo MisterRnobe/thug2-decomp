@@ -1,6 +1,7 @@
 // goals::Objective, the goal base class: 0x00553E00-0x00557ABF (see objective.h).
 
 #include "game/skate/ported_career.h"
+#include "base/core/str.h"
 #include "game/goals/objective.h"
 
 #include <cstdint>
@@ -316,7 +317,7 @@ bool Objective::has_proset_prefix(const char* prefix)
     if (!args_->fetch_text(kProsetPrefix, &own, 0)) {
         return false;
     }
-    return _stricmp(own, prefix) == 0;
+    return text::compare_caseless(own, prefix) == 0;
 }
 
 // 0x00554430

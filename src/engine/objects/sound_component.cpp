@@ -217,6 +217,9 @@ void AudioEmitterModule::update_props(sound::PlaybackProps* props)
 // 0x00433480
 void AudioEmitterModule::update_waiting_sounds()
 {
+    if (core::at(waiting_, 0).props.checksum == 0U && core::at(waiting_, 1).props.checksum == 0U) {
+        return;
+    }
     const uint32_t now = frame_clock::get_time();
     for (WaitingSound& waiting : waiting_) {
         sound::PlaybackProps& props = waiting.props;

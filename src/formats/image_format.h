@@ -67,5 +67,8 @@ struct ImagePlan {
 bool decodable(uint32_t bits, bool palette);
 // The plan for `header` (`memory`: the memory loader, as stored_plain); false when the loaders must refuse it.
 bool plan_image(const ImageHeader& header, bool memory, ImagePlan* plan);
+// Convert a power-of-two texture from interleaved X/Y order into rows of texels.
+void unswizzle(std::span<uint8_t> out, std::span<const uint8_t> in, uint32_t width, uint32_t height,
+              uint32_t bytes_per_texel);
 
 } // namespace image_format

@@ -1,3 +1,6 @@
+#ifdef IPAD_TICK_PROFILE
+#include "platform/ipad_tick_profile.h"
+#endif
 // The skater's core physics component: the frame's update (the state's own update and what runs around it).
 
 #include <cstdint>
@@ -30,6 +33,9 @@ constexpr uint32_t kLeftAir = 0x5E27200A;
 void SkaterPhysicsModule::tick_frame()
 {
     physics_observer::begin_frame(this); // (not original: the physics validation's replayer, devtools/physrec.h)
+#ifdef IPAD_TICK_PROFILE
+    const ipad_tick::Scope timer(ipad_tick::movement);
+#endif
     frame_.length = static_cast<float>(frame_clock::get_slomo_frame_seconds());
     // NOT ORIGINAL (round CAREERFIX): a career whose game timed its skater by its cheats - slow motion, matrix, sim
     // (career_physics.h kCheatSlomo / kCheatFrameTime); the original's length otherwise

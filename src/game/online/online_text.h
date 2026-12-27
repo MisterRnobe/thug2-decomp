@@ -43,7 +43,11 @@ char* shown_from(std::array<char, N>& to, const char* from,
 inline char* get_token(char* text, const char* delimiters)
 {
     static char* s_position = nullptr;
+#ifdef _WIN32
     return strtok_s(text, delimiters, &s_position);
+#else
+    return strtok_r(text, delimiters, &s_position);
+#endif
 }
 
 } // namespace online::text_tools

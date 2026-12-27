@@ -214,7 +214,7 @@ public:
     void perform(void* camera, script::Struct* params);
     // 0x00466DD0: the bundle's assets taken in by type (parameters, objects, .qb, camera / object / plain
     // animations, images, models with their textures - a skater's skin only when it's the skater's); the end time.
-    void load_from_bundle();
+    bool load_from_bundle();
     void ingest_mesh(int index, file::AssetBundle::TableRow* entry, void* data);
 
     // The fields other code reads and sets.

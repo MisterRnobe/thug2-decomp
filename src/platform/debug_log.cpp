@@ -8,7 +8,11 @@
 #include <array>
 
 #include "platform/platform_config.h"
+#ifdef __APPLE__
+#include <SDL3/SDL_log.h>
+#else
 #include "platform/run_log.h"
+#endif
 #include "base/core/checked_index.h"
 #include "base/core/format.h"
 #include "base/core/no_destroy.h"
@@ -54,7 +58,11 @@ void write_message(const char* message)
     while (length > 0 && (core::at(text, length - 1) == '\n' || core::at(text, length - 1) == '\r')) {
         core::at(text, --length) = '\0';
     }
+#ifdef __APPLE__
+    SDL_Log("pc: %s", text.data());
+#else
     get_log("pc: %s", text.data());
+#endif
 }
 
 } // namespace debug_log

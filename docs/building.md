@@ -31,6 +31,48 @@ node tools/ffmpeg/build_ffmpeg.ts   (FFmpeg's DLLs: needed for the 64-bit build)
   <build folder> -Game <game folder>`.
 - Memory: a full build is heavy - on a machine shared with other work, limit Ninja (`-j3`).
 
+## macOS port
+
+The native target `thug2_macos_game` uses the original game startup. The port is still in progress.
+For local dependency checkouts, run these commands from the repository root with SDL3 and Microsoft GSL available:
+
+```sh
+mkdir -p out/deps
+git clone --depth 1 --branch v1.91.9b-docking https://github.com/ocornut/imgui.git out/deps/imgui
+git clone --depth 1 --branch v0.17.0 https://github.com/quickjs-ng/quickjs.git out/deps/quickjs
+cmake -S . -B out/build/macos-arm64 -G Ninja
+cmake --build out/build/macos-arm64 --target thug2_macos_game
+```
+
+For offline configuration, set `FETCHCONTENT_SOURCE_DIR_GSL` to a checkout of Microsoft GSL v4.2.0.
+
+Open the macOS launcher with `open "out/build/macos-arm64/THUG2 Launcher.app"` or double-click it in Finder.
+Choose the initial window resolution in pixels or use the full display, then select a renderer and press Играть.
+The launcher saves the choices in the executable's INI file. Resizing the window also resizes the render targets.
+
+Run `./out/build/macos-arm64/thug2-decomp` from the repository root to use the saved settings. To try the experimental
+native Metal renderer, run `./out/build/macos-arm64/thug2-decomp --metal`. For subsequent launches, set
+`renderer=metal` under `[Graphics]` in the executable's `thug2-decomp.ini`. Configuring with
+`-DTHUG2_VULKAN=OFF` builds the game with Metal as its sole renderer.
+
+LAN play uses the original game menus and the macOS IPv4 UDP transport. The host listens on port 5153 and the
+browser requests port 5154. For a retail peer's key challenge, set `CDKey` under `[Network]` in the client's
+local `thug2-decomp.ini` to the product key from its copy of the game. The run log records the selected transport,
+the bound ports and discovered hosts.
+Setting `net_loopback=1` under `[debug]` selects the in-process transport for protocol tests.
+
+For the experimental Internet lobby, configure with `-DTHUG2_GAMESPY_SDK=ON` and rebuild.
+CMake fetches the pinned GameSpy SDK or uses a checkout in `out/deps/gamespy_sdk`. The client reads
+`OnlineDomain` from `[Miscellaneous]` and defaults to `openspy.net`. The default macOS build keeps LAN support.
+
+Build and run the macOS checks with `cmake --build out/build/macos-arm64` and
+`ctest --test-dir out/build/macos-arm64 --output-on-failure`. The native UDP checks use localhost.
+CTest skips them when local socket binding is denied and skips the Metal frame check when there is no GPU.
+
+The file backend
+uses the volume's filename case rules and POSIX sharing semantics. The game's asynchronous loader still uses
+Win32 overlapped I/O.
+
 ## Checks before a commit
 
 1. The build.

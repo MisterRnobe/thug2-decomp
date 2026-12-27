@@ -3,7 +3,6 @@
 
 #include "game/save_cards/memcard_cfuncs.h"
 
-#include <windows.h>
 
 #include <algorithm>
 #include <cstdint>

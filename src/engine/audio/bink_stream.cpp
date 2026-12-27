@@ -3,8 +3,6 @@
 
 #include "engine/audio/stream.h"
 
-#include <windows.h>
-
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -20,12 +18,14 @@
 #include "engine/media/movie.h"
 #include "engine/audio/audio_state.h"
 #include "base/core/no_destroy.h"
+#ifdef _WIN32
 #include "platform/overlapped.h"
+#endif
 
 namespace audio {
 
 namespace {
-constexpr DWORD kWin32ErrorMask = 0xFFFF;             // HRESULT_FROM_WIN32: the error code...
+constexpr uint32_t kWin32ErrorMask = 0xFFFF;             // HRESULT_FROM_WIN32: the error code...
 constexpr unsigned kFacilityWin32Failure = 0x80070000U; // ...under the failure bit and the Win32 facility
 constexpr float kMeanScale = 0.5F;                      // the two channels' mean
 constexpr int kReadChunkBytes = 0x2000;
@@ -73,7 +73,7 @@ constexpr int kBinkMaxVolume = 0x8000;
 constexpr float kBinkPanScale = 65536.0F; // Bink's pan: 0 left, 32768 centre, 65536 right
 
 // HRESULT_FROM_WIN32 (positive codes only).
-Result from_win32(DWORD error) { return static_cast<Result>((error & kWin32ErrorMask) | kFacilityWin32Failure); }
+Result from_win32(uint32_t error) { return static_cast<Result>((error & kWin32ErrorMask) | kFacilityWin32Failure); }
 
 } // namespace
 
@@ -169,17 +169,15 @@ void BinkStream::destruct()
 // 0x00452EA0
 int BinkStream::tick_frame()
 {
-    if (silent_) {
+    if (finished_) {
         return 0;
     }
     if (pause_requested_ != is_halted_) {
         if (!pause_requested_) {
             if (!bink_) {
-                // Reopen where it was paused. (A pcm.wad stream, opened from memory, kept only the file's first four
-                // bytes in from_where_ - "BIKi" - and is reopened from those: no Bink file, and the codec refuses it, so
-                // a paused pcm.wad stream stays silent after the pause. The original's own behaviour, kept; FFmpeg's
-                // codec refuses it too, reading no further than the size after the signature - zero.)
-                bink_ = media::movie().open(from_where_.data(), from_memory_ ? kBinkFromMemory : kBinkIoSize);
+                const void* source = from_memory_ ? wad_file(wad_entry_).data : from_where_.data();
+                bink_ = from_memory_ ? media::movie().open_stream(source, kBinkFromMemory, wad_file(wad_entry_).key)
+                                     : media::movie().open(source, kBinkIoSize);
                 if (bink_) {
                     media::movie().set_video_on_off(bink_, 0);
                     media::movie().go_to(bink_, {.frame = resume_frame_, .flags = 1});
@@ -193,7 +191,7 @@ int BinkStream::tick_frame()
         }
         is_halted_ = pause_requested_;
     }
-    if (!bink_) {
+    if (!bink_ || silent_) {
         return 0;
     }
     while (media::movie().wait(bink_) == 0) {
@@ -208,6 +206,7 @@ int BinkStream::tick_frame()
             }
             if (plays_ == 0) {
                 finished_ = true;
+                break;
             }
         }
     }
@@ -227,15 +226,25 @@ Result WadStream::start_read()
     ready_flag_ = 0;
     played_ = 0;
     unknown10_ = 0;
+#ifdef _WIN32
     *async_ctl_ = platform::read_from(*async_ctl_, from_wad_ ? shift_ : 0, async_ctl_->hEvent);
     if (fs::disk().read(file_ref_, octets_, kReadChunkBytes, nullptr, async_ctl_)) {
         read_done_ = true;
         return 0;
     }
-    const DWORD error = fs::disk().last_error();
+    const uint32_t error = fs::disk().last_error();
     if (error == ERROR_IO_PENDING) {
         return 0;
     }
+#else
+    uint32_t got = 0;
+    if (fs::disk().seek(file_ref_, from_wad_ ? shift_ : 0, fs::Origin::kBegin) != UINT32_MAX &&
+        fs::disk().read(file_ref_, octets_, kReadChunkBytes, &got, nullptr)) {
+        read_done_ = true;
+        return 0;
+    }
+    const auto error = fs::disk().last_error();
+#endif
     if (static_cast<int>(error) <= 0) {
         return static_cast<Result>(error);
     }
@@ -264,11 +273,11 @@ Result WadStream::unseal(FileBuffer file_buffer)
     unknown50_ = 0;
     file_ref_ = file;
     if (file == fs::no_file()) {
-        // HRESULT_FROM_WIN32(GetLastError()), the macro calling it twice
-        if (static_cast<int>(GetLastError()) <= 0) {
-            return static_cast<Result>(GetLastError());
+        // HRESULT_FROM_WIN32(fs::disk().last_error()), the macro calling it twice
+        if (static_cast<int>(fs::disk().last_error()) <= 0) {
+            return static_cast<Result>(fs::disk().last_error());
         }
-        return from_win32(GetLastError());
+        return from_win32(fs::disk().last_error());
     }
     octets_ = buffer;
     return start_read();

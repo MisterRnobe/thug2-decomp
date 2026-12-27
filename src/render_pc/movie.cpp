@@ -2,9 +2,13 @@
 // contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md).
 
 #include "render_pc/movie.h"
+#include "engine/file/file_load.h"
 #include "engine/gfx/render_constants.h"
 
+#include <SDL3/SDL_timer.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -59,7 +63,9 @@ constexpr float kLayoutWidth = 640.0F;
 constexpr float kLayoutHeight = 480.0F;
 constexpr std::size_t kDumpNameBytes = 256;
 constexpr int kBitsPerByte = 8;
+#ifdef _WIN32
 constexpr int kScreenSaverFrames = 200;
+#endif
 constexpr unsigned long kPollMilliseconds = 100;
 constexpr uint32_t kMovieSurfaceFlag = 0x80000000;
 
@@ -413,30 +419,29 @@ void play_movie_file(const char* name)
             break;
         }
     }
-    std::string path = R"(data\movies\bik\)";
-    // NOT ORIGINAL (round BATCH8): a ported career's movie is its game's own - <source>_<base name> (media::movie_source)
-    const std::string& source = media::movie_source();
-    if (!source.empty()) {
-        path += source;
-        path += '_';
-    }
+    std::string path = R"(movies\bik\)";
     path += text.substr(start);
-    path = movie_path(path, !source.empty());
+    path += ".bik";
+    std::array<char, file::kDiskPathSize> disk_path{};
+    file::make_disk_path(disk_path, path.c_str());
 
     audio::stop_music();
     audio::halt_streams(-1); // (all of them)
-    engine_parts().set_current_movie(media::movie().open(path.c_str(), 0));
+    engine_parts().set_current_movie(media::movie().open(disk_path.data(), 0));
     if (!engine_parts().current_movie()) {
         // NOT ORIGINAL - said in the log (round PROVIDEO: a ported career's movie the game folder hasn't)
         get_log("movie %s: not played - %s can't be opened", name, path.c_str());
         release_sound_manager();
         return;
     }
+    get_log("movie: playing %s", path.c_str());
     GpuTexture* texture = begin_movie(engine_parts().current_movie()->width, engine_parts().current_movie()->height);
+#ifdef _WIN32
     // The screen saver's timer is reset every 200 frames (by setting its timeout again).
     UINT screen_saver_timeout = 0;
     SystemParametersInfoA(SPI_GETSCREENSAVETIMEOUT, 0, &screen_saver_timeout, 0);
     uint32_t screen_saver_frames = 0;
+#endif
     const bool fog = renderer().fog_active() != 0;
     toggle_fog(false);
     if (texture) {
@@ -446,19 +451,27 @@ void play_movie_file(const char* name)
         video_set_loudness(engine_parts().current_movie(), 0,
                            static_cast<int>(X87(volume) * kOnePercent // 0.01
                                             * kFloat16384));                           // 16384
+#ifndef IPAD_SINGLE_EVENT_PUMP
         int frames = 0;
+#endif
         for (;;) {
+#ifdef _WIN32
             if ((screen_saver_timeout != 0U) && screen_saver_frames++ >= kScreenSaverFrames) {
                 screen_saver_frames = 0;
                 SystemParametersInfoA(SPI_SETSCREENSAVETIMEOUT, screen_saver_timeout, nullptr, 0);
             }
+#endif
             if (!sys::app_active()) {
                 media::movie().pause(engine_parts().current_movie(), 1);
-                while (!sys::app_active()) {
-                    Sleep(kPollMilliseconds);
+                get_log("movie: paused on focus loss at frame %u", engine_parts().current_movie()->frame_num_);
+                while (!sys::app_active() && !engine_parts().quit_requested()) {
+                    SDL_Delay(kPollMilliseconds);
                     os_layer::process_window_events();
                 }
-                continue;
+                if (!engine_parts().quit_requested()) {
+                    media::movie().pause(engine_parts().current_movie(), 0);
+                    get_log("movie: resumed on focus gain");
+                }
             }
             if (engine_parts().quit_requested()) {
                 break;
@@ -470,7 +483,7 @@ void play_movie_file(const char* name)
                     // window's messages: with the device lost (another full-screen program on the display) it
                     // never gets it back and spins at full CPU, hung. Here it waits and lets the window be
                     // restored, as the inactive-app wait above does.
-                    Sleep(kPollMilliseconds);
+                    SDL_Delay(kPollMilliseconds);
                     os_layer::process_window_events();
                     continue;
                 }
@@ -495,10 +508,14 @@ void play_movie_file(const char* name)
             if (engine_parts().current_movie()->frame_num_ >= engine_parts().current_movie()->frames - 1) {
                 break;
             }
+#ifdef IPAD_SINGLE_EVENT_PUMP
+            os_layer::process_window_events();
+#else
             ++frames;
             if (frames % 2 == 0) {
                 os_layer::process_window_events();
             }
+#endif
             // PartyMod NOPs the original's "if (frames % 5 != 0) continue;" (0x00450121): the pads are read
             // every frame, so skipping reacts at once.
             input->poll_pads();
@@ -511,6 +528,7 @@ void play_movie_file(const char* name)
     }
     engine_parts().set_movie_playing(false);
     toggle_fog(fog);
+    get_log("movie: ended %s at frame %u", path.c_str(), engine_parts().current_movie()->frame_num_);
     end_movie(texture);
     media::movie().close(engine_parts().current_movie());
     engine_parts().set_current_movie(nullptr);

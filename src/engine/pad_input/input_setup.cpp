@@ -37,11 +37,9 @@ void set_actuators(int port, int left, int right)
 }
 
 // 0x005F44F0
-bool init_input(HINSTANCE instance, HWND window, const char* config)
+bool init_input(bool has_window)
 {
-    (void)instance; // (the original passes it to DirectInput8Create - PartyMod's SDL input doesn't use it)
-    (void)config;   // (the original's settings loader took it - PartyMod's doesn't)
-    if (!window) {
+    if (!has_window) {
         return false;
     }
     // (DirectInput made: the input source that has it - input_dinput/dinput_source.h)

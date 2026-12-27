@@ -3,7 +3,7 @@
     "executables": { "thug2": { "without": ["editor"] } },
     "plugins": { "editor": { "host": "thug2" } },
     "standalone": ["editor_launcher", "editor_check", "retail_limits"],
-    "strict": ["base", "platform", "formats", "wire", "engine", "render_pc", "gpu_d3d9", "gpu_vulkan", "audio_dsound", "media_ffmpeg", "input_dinput", "fs_win32", "net_winsock", "script_qb", "game", "frontend", "editor", "editor_launcher", "editor_check", "retail_limits", "devtools"],
+    "strict": ["base", "platform", "formats", "wire", "engine", "render_pc", "gpu_d3d9", "gpu_vulkan", "gpu_metal", "audio_dsound", "media_ffmpeg", "input_dinput", "fs_win32", "net_winsock", "os_macos", "script_qb", "game", "frontend", "editor", "editor_launcher", "editor_check", "retail_limits", "devtools"],
     "libraries": {
         "base": {
             "folders": ["src/base/"],
@@ -15,12 +15,14 @@
         "engine": { "folders": ["src/engine/"], "allowed": ["base", "platform", "formats", "wire"] },
         "render_pc": { "folders": ["src/render_pc/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "gpu_d3d9": { "folders": ["src/gpu_d3d9/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
+        "gpu_metal": { "folders": ["src/gpu_metal/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "gpu_vulkan": { "folders": ["src/gpu_vulkan/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "audio_dsound": { "folders": ["src/audio_dsound/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "media_ffmpeg": { "folders": ["src/media_ffmpeg/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "input_dinput": { "folders": ["src/input_dinput/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "fs_win32": { "folders": ["src/fs_win32/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "net_winsock": { "folders": ["src/net_winsock/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
+        "os_macos": { "folders": ["src/os_macos/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "script_qb": { "folders": ["src/script_qb/"], "allowed": ["base", "platform", "formats", "wire", "engine"] },
         "game": {
             "folders": ["src/game/"],
@@ -219,7 +221,7 @@
         },
         "app": {
             "folders": ["src/app/", "src/tests/"],
-            "allowed": ["base", "platform", "formats", "wire", "engine", "render_pc", "gpu_d3d9", "gpu_vulkan", "audio_dsound", "media_ffmpeg", "input_dinput", "fs_win32", "net_winsock", "script_qb", "game", "frontend", "devtools"]
+            "allowed": ["base", "platform", "formats", "wire", "engine", "render_pc", "gpu_d3d9", "gpu_vulkan", "gpu_metal", "audio_dsound", "media_ffmpeg", "input_dinput", "fs_win32", "net_winsock", "os_macos", "script_qb", "game", "frontend", "devtools"]
         }
     }
 }

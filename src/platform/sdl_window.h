@@ -2,7 +2,9 @@
 
 // Contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdint>
 #include <string>
@@ -18,15 +20,19 @@ namespace sys {
 
 // The graphics API the window is made for: Vulkan's needs SDL's Vulkan window flag (NOT ORIGINAL; chosen by the app's
 // renderer selection, app/renderer_choice.h).
-enum class WindowApi : uint8_t { kDirect3D9, kVulkan };
+enum class WindowApi : uint8_t { kDirect3D9, kVulkan, kMetal, kOpenGLES };
 
 // Read the settings, make the window (WinMain) and show it; the cursor hidden; the game's focus flag (0x007CCBE4) set.
 // `api` adds the Vulkan flag for a Vulkan window. Returns the window's Win32 handle. (WinMain registers the handler of its focus events first: they set the focus
 // flag and allow / stop device recreation, 0x00786AB4.)
+#ifdef _WIN32
 HWND create_sdl_window(WindowApi api = WindowApi::kDirect3D9);
 // The window's Win32 handle where WinMain keeps it (the original's 0x007D6A28; null before the window is made): the
 // device is made for it, DirectSound and DirectInput cooperate with it.
 HWND& game_window();
+#elif defined(__APPLE__)
+SDL_Window* create_sdl_window(WindowApi api);
+#endif
 
 // The Windowed setting, and the window's size (at least 640x480; 0 before the window is made unless set).
 bool& get_windowed();

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <gsl/assert>
+#include "base/core/str.h"
 #include "engine/script/names.h"
 #include "engine/script/param_struct.h"
 #include "engine/script/context.h"
@@ -99,7 +100,7 @@ bool cfunc_array_contains(Struct* params, script::Context /*context*/)
         case script::QbValueKind::kString: {
             const char* value = "";
             params->fetch_text(kContains, &value, 1);
-            if (_stricmp(value, array->find_inline_text(i)) == 0) {
+            if (text::compare_caseless(value, array->find_inline_text(i)) == 0) {
                 return true;
             }
             break;

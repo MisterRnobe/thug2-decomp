@@ -3,7 +3,9 @@
 #include "game/online/stats_man.h"
 #include "platform/gamespy.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -460,6 +462,7 @@ RankingsManager::~RankingsManager()
 // 0x0054CBE0
 void RankingsManager::log_in()
 {
+#ifdef _WIN32
     push_bottom_up();
     cur_phase_ = RankingsManager::State::kLoggingIn;
     login_start() = frame_clock::get_time();
@@ -472,6 +475,7 @@ void RankingsManager::log_in()
         get_logic_tasks()->queue_job(task_.get());
     }
     pop_heap();
+#endif
 }
 
 // 0x0054C9D0
@@ -841,8 +845,12 @@ bool stats_logged_in(script::Struct* /*params*/, script::Context /*context*/)
 // 0x0054CCB0
 bool stats_log_in(script::Struct* /*params*/, script::Context /*context*/)
 {
+#ifdef _WIN32
     get_attributes()->log_in();
     return true;
+#else
+    return false;
+#endif
 }
 
 // 0x0054CCC0

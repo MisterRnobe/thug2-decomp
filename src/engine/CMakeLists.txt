@@ -130,6 +130,7 @@ add_library(thug2_engine STATIC
     gfx/spawned_polys.cpp
     gfx/renderer.cpp
     gfx/render_device.cpp
+    gfx/pixel_program.cpp
     gfx/gpu.cpp
     gfx/gpu_context.cpp
     gfx/rt_scene.cpp
@@ -406,7 +407,13 @@ target_include_directories(thug2_engine PRIVATE "${CMAKE_BINARY_DIR}/editor_font
 add_dependencies(thug2_engine editor_fonts)
 # (the engine interface's fingerprint: ext/plugin.cpp checks a plugin's against it - cmake/plugin_fingerprint.cmake)
 target_include_directories(thug2_engine PRIVATE "${CMAKE_BINARY_DIR}/generated")
-add_dependencies(thug2_engine plugin_fingerprint)
+if(TARGET plugin_fingerprint)
+    add_dependencies(thug2_engine plugin_fingerprint)
+endif()
+if(APPLE)
+    target_link_libraries(thug2_engine PUBLIC thug2_wire thug2_platform PRIVATE SDL3::SDL3 imgui lzham stb_image)
+    return()
+endif()
 # lzham: THUGPRO's compression method (net/net_lzham.cpp); imgui: our UI layers' backend (ui/ui_backend.cpp: the current
 # ImGui context's own part); stb_image: a PNG read as a UI picture (ui/ui_backend.cpp load_png)
 target_link_libraries(thug2_engine PUBLIC thug2_wire thug2_platform PRIVATE lzham imgui stb_image)

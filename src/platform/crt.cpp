@@ -1,4 +1,7 @@
+#ifdef _WIN32
 #include <windows.h>
+#include <process.h>
+#endif
 
 #include "platform/crt.h"
 #include "platform/code_address.h"
@@ -10,7 +13,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <process.h>
 #include <array>
 #include <ctime>
 #include <span>
@@ -25,6 +27,7 @@ constexpr std::size_t kQsortStackDepth = 30;
 constexpr std::size_t kInsertionSortLimit = 8;
 constexpr int kLowerCaseOffset = 0x20; // 'a' - 'A'
 
+#ifdef _WIN32
 void* library_function(Dll dll, const char* name)
 {
     // (UTF-8 - round EDUI: a plugin's full path in a game folder named outside the system's code page)
@@ -41,6 +44,8 @@ void* library_function(Dll dll, const char* name)
     return module ? code_address(GetProcAddress(module, name)) : nullptr;
 }
 
+#endif
+
 namespace {
 
 unsigned linked_time(unsigned* out)
@@ -55,7 +60,9 @@ unsigned linked_time(unsigned* out)
 } // namespace
 
 
+#ifdef _WIN32
 void c_exit() { _cexit(); }
+#endif
 unsigned get_instant() { return linked_time(nullptr); }
 
 // --- atof ---

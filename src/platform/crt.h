@@ -47,7 +47,11 @@ inline void dealloc(gsl::owner<void*> memory) { ::operator delete(memory); }
 [[noreturn]] inline void exit_fatal(int code)
 {
     std::fflush(nullptr);
+#ifdef THUG2_IOS_LEGACY
+    std::_Exit(code);
+#else
     std::quick_exit(code);
+#endif
 }
 // _cexit(): exit()'s clean-up without ending the process.
 void c_exit();

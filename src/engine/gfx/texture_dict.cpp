@@ -273,6 +273,10 @@ bool TextureSet::replace_texture_from_file(TextureFile texture_file)
     auto* loaded = load_texture_file(file, 0U, 0U);
     insert_texture(this, loaded, true);
     memory::pop_mem_profile();
+    if (!loaded) {
+        manager->leave_heap_scope();
+        return false;
+    }
     const bool replaced = texture->copy_from(loaded);
     if (!replaced) { // NOT ORIGINAL - (round T1BEGIN) a file that didn't load leaves the texture as it was (copy_from)
         debug::printf("Texture %s not found\n", file);

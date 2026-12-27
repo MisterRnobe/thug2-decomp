@@ -1,6 +1,10 @@
 #include "engine/file/async.h"
 
-#include <windows.h>
+#ifdef _WIN32
+#include "platform/overlapped.h"
+#endif
+
+#include <limits>
 
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +26,6 @@
 #include <gsl/pointers>
 #include <array>
 #include "base/core/compiler.h"
-#include "platform/overlapped.h"
 #include "platform/startup_timeline.h"
 #include "base/core/checked_index.h"
 #include "base/core/no_destroy.h"
@@ -41,7 +44,11 @@ constexpr int kWindowsXpMajorVersion = 5;    // overlapped I/O only after it
 constexpr size_t kGapStart = 0x3C;           // PcAsyncFileHandle: the bytes not understood
 constexpr size_t kGapEnd = 0x7C;
 constexpr size_t kFileRefOffset = 0x88;
+#ifdef _WIN32
 constexpr size_t kPcHandleBytes = 0xA0;
+#else
+constexpr size_t kPcHandleBytes = kFileRefOffset + sizeof(void*); // No OVERLAPPED on POSIX.
+#endif
 // The platform's open: overlapped, without the system's buffering and shared reading on Windows NT 6 and later,
 // else a plain read, nothing shared.
 constexpr fs::OpenSpec kOverlappedRead{.access = fs::Access::kRead, .sharing = fs::Sharing::kRead,
@@ -123,7 +130,6 @@ void complete_from_archive(AsyncFileHandle* file)
 
 // The platform (PC) side, below.
 void platform_init();
-DWORD WINAPI async_io_thread(void* /*unused*/);
 } // namespace
 
 // 0x005B69A0 (the constructor: in it the base's own init runs, a debug stub - as the original's call through the
@@ -425,7 +431,9 @@ namespace {
 
 constexpr int kErrorIoPending = 997;    // ERROR_IO_PENDING
 constexpr int kErrorHandleEof = 38;     // ERROR_HANDLE_EOF
+#ifdef _WIN32
 constexpr DWORD kStatusPending = 0x103; // OVERLAPPED.Internal while the I/O is in progress
+#endif
 
 // Overlapped (truly asynchronous, unbuffered) reads are used on Windows NT 6 (Vista) and later.
 bool& use_overlapped_io() { return async_state().use_overlapped_io_; }
@@ -453,7 +461,9 @@ private:
     void* destination_{nullptr}; // where a read through staging_bytes_ goes
     void* staging_bytes_{nullptr};
     fs::DiskFile* file_ref_{fs::no_file()};
+#ifdef _WIN32
     OVERLAPPED async_ctl_{};
+#endif
     // The original's layout (checked inside the class: the members are private).
     static void check_layout()
     {
@@ -510,7 +520,9 @@ bool PcAsyncFileHandle::os_open_setup()
     unknown7c_ = 0;
     destination_ = nullptr;
     staging_bytes_ = nullptr;
+#ifdef _WIN32
     async_ctl_ = platform::read_from(async_ctl_, 0, nullptr);
+#endif
     return false;
 }
 
@@ -543,8 +555,19 @@ bool PcAsyncFileHandle::os_open_file(const char* name)
         }
         return false;
     }
+#ifdef _WIN32
     set_payload_bytes(static_cast<int>(fs::disk().size(file_ref_)));
     set_payload_bytes((payload_bytes() + kSectorMask) & ~kSectorMask); // whole 2 KB sectors (unbuffered reads)
+#else
+    uint64_t length = 0;
+    if (!fs::disk().size64(file_ref_, &length) || length > std::numeric_limits<int>::max()) {
+        fs::disk().close(file_ref_);
+        file_ref_ = fs::no_file();
+        io_done_handler(operation(), true, -1, 0);
+        return false;
+    }
+    set_payload_bytes(static_cast<int>(length));
+#endif
     // (the original passed the handle's value as the result: only checked for a sign, and the next operation sets it)
     io_done_handler(operation(), false, 0, payload_bytes());
     return true;
@@ -567,6 +590,7 @@ bool PcAsyncFileHandle::os_close_file()
 // 0x005B9680 (polled while the handle is busy)
 bool PcAsyncFileHandle::os_read_finished()
 {
+#ifdef _WIN32
     if (!use_overlapped_io()) {
         set_outcome_val(0);
         return true;
@@ -585,6 +609,9 @@ bool PcAsyncFileHandle::os_read_finished()
         }
     }
     return done;
+#else
+    return true;
+#endif
 }
 
 // 0x005B9700
@@ -596,13 +623,33 @@ bool PcAsyncFileHandle::os_at_end() { return outcome_val() == kErrorHandleEof; }
 // 0x005B9720: read the whole file from the start
 int PcAsyncFileHandle::os_load_whole(void* buffer)
 {
+#ifdef _WIN32
     async_ctl_ = platform::read_from(async_ctl_, 0, nullptr);
+#else
+    if (!fs::disk().seek_to(file_ref_, 0)) {
+        return 0;
+    }
+    anchor_point() = 0;
+#endif
     return os_read_chunk(buffer, 1, get_file_size());
 }
 
 // 0x005B9A40
 int PcAsyncFileHandle::os_read_chunk(void* buffer, int size, int count)
 {
+#ifndef _WIN32
+    // Buffered disk reads may finish immediately. Queue completion on the regular loader task.
+    pending_io_counter() = pending_io_counter() + 1;
+    in_flight_ops() = in_flight_ops() + 1;
+    if (size < 0 || count < 0 || (size && count > std::numeric_limits<int>::max() / size)) {
+        io_done_handler(operation(), true, -1, 0);
+        return 0;
+    }
+    uint32_t bytes = 0;
+    const bool success = fs::disk().read(file_ref_, buffer, static_cast<uint32_t>(size * count), &bytes, nullptr);
+    io_done_handler(operation(), !success, success ? static_cast<int>(bytes) : -1, 0);
+    return static_cast<int>(bytes);
+#else
     auto length = static_cast<uint32_t>(((size * count) + kSectorMask) & ~kSectorMask); // whole sectors
     pending_io_counter() = pending_io_counter() + 1;
     in_flight_ops() = in_flight_ops() + 1;
@@ -632,6 +679,7 @@ int PcAsyncFileHandle::os_read_chunk(void* buffer, int size, int count)
     pending_io_counter() = pending_io_counter() - 1;
     in_flight_ops() = in_flight_ops() - 1;
     return 0;
+#endif
 }
 
 namespace {
@@ -653,12 +701,14 @@ void platform_init()
             memory::make_owned<PcAsyncFileHandle>()}; // (the pool's, for the game's life)
         core::at(slab_bank(), i) = handle;
     }
+#ifdef _WIN32
     OSVERSIONINFOA version = {};
     version.dwOSVersionInfoSize = sizeof(version);
     THUG2_MSVC_WARNING(suppress : 4996) // GetVersionExA: deprecated, but what the original asks
     if (GetVersionExA(&version) != FALSE) {
         use_overlapped_io() = version.dwPlatformId == VER_PLATFORM_WIN32_NT && version.dwMajorVersion > kWindowsXpMajorVersion;
     }
+#endif
 }
 } // namespace
 

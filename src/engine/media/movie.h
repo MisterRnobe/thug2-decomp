@@ -75,6 +75,11 @@ public:
 
     // A movie by path - or, with the flags, an open file handle's address / a file in memory (null if it won't open).
     virtual MovieHeader* open(const void* source, uint32_t flags) = 0;
+    // WAD streams have a stable checksum, including when reopened after pause.
+    virtual MovieHeader* open_stream(const void* source, uint32_t flags, uint32_t /*key*/)
+    {
+        return open(source, flags);
+    }
     virtual void close(MovieHeader* movie) = 0;
     // Non-zero while the next frame isn't due.
     virtual int wait(MovieHeader* movie) = 0;

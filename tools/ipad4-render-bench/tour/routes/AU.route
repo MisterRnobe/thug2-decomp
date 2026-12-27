@@ -1,0 +1,20 @@
+AU
+Trace_TRG_Restart_P01 -2148 165 9193 34
+Trace_TRG_Restart_Arcade -2330 390 10204 140
+Trace_TRG_Restart_Event_B -3494 404 10174 132
+Trace_TRG_Team_Restart -3400 164 9133 8
+Trace_TRG_Restart_Hydrant -4616 404 9529 -46
+Trace_TRG_CTF_Restart_Blue -5700 404 10564 66
+Trace_TRG_Restart_Secret02 -4068 404 11294 -149
+Trace_TRG_Restart_Billboard -5905 1008 8231 172
+Trace_TRG_Restart_Rocks01 -5535 -133 5680 164
+Trace_TRG_CTF_Restart_Yellow -4914 -270 5090 -134
+Trace_TRG_Restart_Sand02 -2557 -68 6444 87
+Trace_TRG_Restart_Elimination -1864 -196 6475 127
+Trace_TRG_Restart_Rocks02 1055 -66 4302 62
+Trace_TRG_Restart_WestSide01 1476 100 4523 -10
+Trace_TRG_Restart_SkaterSwitch 545 164 9907 -125
+Trace_Particle_LP_Spark13_Start -337 541 9964 -86
+Trace_TRG_CTF_Restart_Red 542 164 11029 -145
+Trace_TRG_Restart_StreetBoundary01 168 158 11331 125
+Trace_TRG_Restart_Secret01 10154 -759 4461 -69

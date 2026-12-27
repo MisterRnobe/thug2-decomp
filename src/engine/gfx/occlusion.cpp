@@ -335,6 +335,11 @@ void collect_occluders(const maths::Vec4* eye, int frame)
     }
 }
 
+std::span<const OccluderPolygon> occluder_polygons()
+{
+    return {polys().data(), poly_count()};
+}
+
 bool& occlusion_off()
 {
     static bool off = false;

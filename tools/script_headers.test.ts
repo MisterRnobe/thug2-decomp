@@ -1,5 +1,5 @@
 // NOT ORIGINAL - where the QB script interpreter may be seen (docs/architecture.md "The script host seam"): its headers
-// (src/script_qb) are included by the interpreter itself and app/ alone, only app/ installs a script runtime and links
+// (src/script_qb) are included by the interpreter itself and app/ alone, only application entry points install a script runtime and links
 // the interpreter's library, and outside the interpreter nothing names its classes. The rest of the game runs scripts
 // through script::Host (engine/script/host.h) and the functions by name (engine/script/cscript.h); the script data model
 // (structures, arrays, symbols, loading) is the engine's.
@@ -33,16 +33,17 @@ function using(pattern: RegExp, wanted: RegExp = /\.(cpp|h)$/): string[] {
 }
 
 const BACKEND = "script_qb/";
+const STARTUP = ["app/macos_game_main.cpp", "app/main.cpp", "os_ios/engine_entry.cpp"];
 // The record names the interpreter's view of it once, as a friend (and declares it for that).
 const RECORD = "engine/script/cscript.h";
 
-test("only script_qb/ and app/ include the interpreter's headers", () => {
+test("only script_qb/ and the application include the interpreter's headers", () => {
     const users = using(/^\s*#\s*include\s*"script_qb\//m);
     assert.deepEqual(
-        users.filter((name) => !name.startsWith(BACKEND) && !name.startsWith("app/")),
+        users.filter((name) => !name.startsWith(BACKEND) && !name.startsWith("app/") && !STARTUP.includes(name)),
         [],
     );
-    assert.ok(users.includes("app/main.cpp"), "app/main.cpp installs the interpreter");
+    for (const app of STARTUP) assert.ok(users.includes(app), `${app} installs the interpreter`);
 });
 
 test("the interpreter's own header stays inside it; app/ sees only its host", () => {
@@ -53,10 +54,10 @@ test("the interpreter's own header stays inside it; app/ sees only its host", ()
     );
     assert.ok(own.includes("script_qb/cscript_exec.cpp"), "the interpreter's loop includes it");
     const pickers = using(/^\s*#\s*include\s*"script_qb\/qb_host\.h"/m);
-    assert.deepEqual(pickers, ["app/main.cpp", "script_qb/qb_host.cpp"]);
+    assert.deepEqual(pickers, [...STARTUP, "script_qb/qb_host.cpp"]);
 });
 
-test("only app/ installs a script runtime", () => {
+test("only application entry points install a script runtime", () => {
     const installers = using(/\binstall_host\s*\(/);
     assert.deepEqual(
         // (a check program may install a runtime that only records launches - no interpreter: tests/netsec_check.cpp)
@@ -64,15 +65,15 @@ test("only app/ installs a script runtime", () => {
             (name) =>
                 name !== "engine/script/host.h" && name !== "engine/script/host.cpp" && !name.startsWith("tests/"),
         ),
-        ["app/main.cpp"],
+        STARTUP,
     );
 });
 
 test("outside the interpreter nothing names its classes", () => {
-    // QbScript / as_qb / the script::qb namespace (app/main.cpp picks script::qb::host(); the record befriends QbScript)
+    // The app entry points pick script::qb::host(); the record befriends QbScript.
     const users = using(/\b(QbScript|QbHost|as_qb)\b|\bqb::/);
     assert.deepEqual(
-        users.filter((name) => !name.startsWith(BACKEND) && name !== "app/main.cpp" && name !== RECORD),
+        users.filter((name) => !name.startsWith(BACKEND) && !STARTUP.includes(name) && name !== RECORD),
         [],
     );
     const record = code(readFileSync(join(SRC, RECORD), "utf8"));

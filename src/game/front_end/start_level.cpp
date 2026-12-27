@@ -1,8 +1,13 @@
+#ifndef _WIN32
+#include <strings.h>
+#define _strnicmp strncasecmp
+#endif
 // Start in a level (game/front_end/start_level.h).
 
+#include "base/core/str.h"
 #include "game/front_end/start_level.h"
 
-#include <windows.h>
+
 
 #include <cmath>
 #include <cstddef>
@@ -46,7 +51,6 @@ namespace frontend::begin_level {
 
 namespace {
 
-constexpr std::size_t kValueSize = 128;
 constexpr std::size_t kPathSize = 160;
 constexpr int kSettleFrames = 60;              // the menu runs this long before the level starts
 constexpr int kWaitReportFrames = 1800;        // (30 s of the front end's frames without the menu: logged why)
@@ -90,7 +94,7 @@ const std::string& command_line() { return sys::startup_command_line(); }
 
 std::string from_ini(const char* key)
 {
-    return platform::ini_text(game_folder_path("thug2-decomp.ini").c_str(), "features", key, "", kValueSize - 1);
+    return config_text("features", key, "");
 }
 
 // The level and where it came from: -edit, -level, -relit-bake, edit_level=, start_level= (the first given).
@@ -155,7 +159,7 @@ script::Struct* level_info_of(uint32_t load)
 bool requested_is_front_end()
 {
     std::string level = get_requested();
-    if (_strnicmp(level.c_str(), "load_", kLoadPrefixLength) != 0) {
+    if (!text::starts_with_caseless(level, "load_")) {
         level = "Load_" + level;
     }
     const modules::Skate* skate = modules::Skate::sole();
@@ -454,7 +458,7 @@ void tick_frame(modules::FrontEnd* front_end)
 bool read_in(const char* name, std::string* why)
 {
     std::string level = name;
-    if (_strnicmp(level.c_str(), "load_", kLoadPrefixLength) != 0) {
+    if (!text::starts_with_caseless(level, "load_")) {
         level = "Load_" + level;
     }
     const uint32_t load = name_hash(level.c_str());

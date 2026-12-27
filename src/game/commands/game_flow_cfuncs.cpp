@@ -4,7 +4,13 @@
 
 #include "game/commands/game_cfuncs.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#include "platform/run_log.h"
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -262,6 +268,7 @@ bool cfunc_cleanup(script::Struct* params, script::Context context)
     if (!in_place) {
         objects::destroy_coim_heap();
     }
+#ifdef _WIN32
     MEMORYSTATUS memory;
     GlobalMemoryStatus(&memory);
     constexpr size_t kTextSize = 0x400;
@@ -270,6 +277,21 @@ bool cfunc_cleanup(script::Struct* params, script::Context context)
     const size_t length = text::format_to(text, "%4zu total kb of physical memory.\n", memory.dwTotalPhys >> 10);
     text::format_to(std::span(text).subspan(length), "%4zu  free kb of physical memory.\n", memory.dwAvailPhys >> kKilobyteShift);
     OutputDebugStringA(text.data());
+#else
+    uint64_t bytes = 0;
+    size_t size = sizeof(bytes);
+    if (sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0) {
+        get_log("%llu total kb of physical memory.", static_cast<unsigned long long>(bytes >> kKilobyteShift));
+    }
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    const mach_port_t host = mach_host_self();
+    if (host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count) == KERN_SUCCESS) {
+        const auto free_bytes = static_cast<uint64_t>(stats.free_count) * vm_page_size;
+        get_log("%llu free kb of physical memory.", static_cast<unsigned long long>(free_bytes >> kKilobyteShift));
+    }
+    mach_port_deallocate(mach_task_self(), host);
+#endif
     if (skate_module()->in_net_game_level() != 0) {
         mem_manager()->create_net_scratch_zone();
     }

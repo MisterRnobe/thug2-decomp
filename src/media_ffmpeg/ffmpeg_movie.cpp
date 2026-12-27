@@ -28,6 +28,12 @@ public:
         const Api* functions = api();
         return functions ? Playback::open(*functions, source, flags, output_.load()).release() : nullptr;
     }
+    MovieHeader* open_stream(const void* source, uint32_t flags, uint32_t key) override
+    {
+        MovieHeader* movie = open(source, flags);
+        if (movie) playback_of(movie)->load_voice(key);
+        return movie;
+    }
     void close(MovieHeader* movie) override { const std::unique_ptr<Playback> closed(playback_of(movie)); }
     int wait(MovieHeader* movie) override { return movie ? playback_of(movie)->wait() : 1; }
     void do_frame(MovieHeader* movie) override

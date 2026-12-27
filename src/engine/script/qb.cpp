@@ -128,6 +128,9 @@ void create_pool(memory::PoolPair& pools, int item_size, int count, const char* 
 // 0x0046F690
 Tokens step_over_token(Tokens token)
 {
+    if (token.position() < 0 || static_cast<size_t>(token.position()) >= token.run().size()) {
+        return token;
+    }
     switch (as_token(*token)) {
     case QbToken::kEndOfLine:
     case QbToken::kStructStart:
@@ -189,24 +192,37 @@ Tokens step_over_token(Tokens token)
     case QbToken::kTsBody: // (NOT ORIGINAL)
         return token + kTokenWithWordBytes;
     case QbToken::kString:
-    case QbToken::kLocalString: // strings: the length, then the text
-        return token + kTokenWithWordBytes + fetch_word32(token + 1);
+    case QbToken::kLocalString: { // strings: the length, then the text
+        if (token.remaining() < kTokenWithWordBytes) {
+            return token;
+        }
+        const auto length = fetch_word32(token + 1);
+        return length <= token.remaining() - kTokenWithWordBytes ? token + kTokenWithWordBytes + length : token;
+    }
     case QbToken::kVector: // vector
         return token + kTokenWithVectorBytes;
     case QbToken::kPair: // pair
         return token + kTokenWithPairBytes;
     case QbToken::kChecksumName: { // a checksum's name: the checksum, then the text
-        Tokens cursor = token + kTokenWithWordBytes;
-        while (*cursor != 0U) {
-            ++cursor;
+        if (token.remaining() <= kTokenWithWordBytes) {
+            return token;
         }
-        return cursor + 1;
+        const auto name = token.rest().subspan(kTokenWithWordBytes);
+        const auto end = std::find(name.begin(), name.end(), uint8_t{0});
+        return end != name.end() ? token + kTokenWithWordBytes + (end - name.begin()) + 1 : token;
     }
     case QbToken::kRandom:
     case QbToken::kRandomSideStream:
     case QbToken::kRandomNoRepeat:
-    case QbToken::kRandomPermute: // tables of 6-byte entries
-        return token + kTokenWithWordBytes + fetch_word32(token + 1) * kJumpTableEntryBytes;
+    case QbToken::kRandomPermute: { // tables of 6-byte entries
+        if (token.remaining() < kTokenWithWordBytes) {
+            return token;
+        }
+        const auto count = fetch_word32(token + 1);
+        return count <= (token.remaining() - kTokenWithWordBytes) / kJumpTableEntryBytes
+                   ? token + kTokenWithWordBytes + static_cast<size_t>(count) * kJumpTableEntryBytes
+                   : token;
+    }
     case QbToken::kShortIf:
     case QbToken::kShortElse:
     case QbToken::kShortJump:

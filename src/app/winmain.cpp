@@ -315,9 +315,26 @@ LRESULT CALLBACK get_window_proc(HWND window, UINT message, WPARAM w_param, LPAR
     case WM_PAINT:
         ValidateRect(window, nullptr);
         return 0;
-    case WM_KEYDOWN:
-        sio::special_key_input({.key = static_cast<int>(w_param), .flags = static_cast<int>(l_param)});
+    case WM_KEYDOWN: {
+        // Translate only the special keys consumed by the game's keyboard queue.
+        SDL_Keycode key = SDLK_UNKNOWN;
+        switch (w_param) {
+        case VK_F1: key = SDLK_F1; break;
+        case VK_F2: key = SDLK_F2; break;
+        case VK_F3: key = SDLK_F3; break;
+        case VK_F4: key = SDLK_F4; break;
+        case VK_F5: key = SDLK_F5; break;
+        case VK_LEFT: key = SDLK_LEFT; break;
+        case VK_RIGHT: key = SDLK_RIGHT; break;
+        case VK_UP: key = SDLK_UP; break;
+        case VK_DOWN: key = SDLK_DOWN; break;
+        default: break;
+        }
+        if (key != SDLK_UNKNOWN) {
+            sio::special_key_input({.key = static_cast<int>(key), .flags = static_cast<int>(l_param)});
+        }
         return 0;
+    }
     case WM_CHAR:
         sio::key_input({.key = static_cast<int>(w_param), .flags = static_cast<int>(l_param)});
         return 0;
@@ -537,7 +554,7 @@ int WINAPI win_main(HINSTANCE instance, HINSTANCE /*previous*/, char* command_li
             write_default_setting(name.data(), core::at(core::at(kDefaultBindings, device), i));
         }
     }
-    os_layer::init_input(instance, sys::game_window(), kSettingsKey.data());
+    os_layer::init_input(sys::game_window() != nullptr);
     render::device_settings_read(); // (NOT ORIGINAL - round FASTBOOT: the early start goes on - render_pc/device.h)
 
     // The keys' names: the character each scan code types in the keyboard layout (an acute accent shown as an

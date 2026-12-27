@@ -3,9 +3,10 @@
 
 #include "render_pc/device.h"
 
-#include <windows.h>
-
-#include <mmsystem.h>
+#include <SDL3/SDL_messagebox.h>
+#include <SDL3/SDL_log.h>
+#include <SDL3/SDL_timer.h>
+#include "engine/gfx/screen_2d.h"
 
 #include <algorithm>
 #include <bit>
@@ -212,6 +213,7 @@ void finish_device_early()
     if (!thread.joinable()) {
         return;
     }
+#ifdef _WIN32
     HANDLE handle = thread.native_handle();
     for (;;) {
         const DWORD woke = MsgWaitForMultipleObjectsEx(1, &handle, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -224,6 +226,7 @@ void finish_device_early()
             DispatchMessageW(&message);
         }
     }
+#endif
     thread.join();
     startup_timeline::mark("the renderer: the early start joined");
 }
@@ -270,8 +273,13 @@ bool make_device()
                        .colour_format = gpu_value::kFormatX8R8G8B8,
                        .depth_format = gpu_value::kFormatD24X8});
     // The resolution setting (0 = the largest) picks where to start; smaller ones are tried after.
+#ifdef __APPLE__
+    // The launcher selects the drawable size, including Retina pixels.
+    constexpr unsigned first = 3;
+#else
     unsigned first = 3 - gfx.resolution_setting();
     first = std::min<unsigned int>(first, 3);
+#endif
     // Originally from PartyMod Fixes (its DWords at 0x004D8776 / 0x004D8792): the smallest, 640x480, is its window's size.
     const std::array<int, 4> widths = {{1280, 1024, 800, sys::get_window_width()}};
     const std::array<int, 4> heights = {{1024, 768, 600, sys::get_window_height()}};
@@ -320,15 +328,20 @@ void init_direct_3d()
     //   if (kShowWindowFlag) ShowWindow(Pane(), SW_MAXIMIZE);
 
     // (Direct3DCreate9 and MessageBoxA through the exe's imports)
+    if (!has_gpu_context()) {
+        constexpr const char* message = "Graphics initialization failed: no GPU backend is installed.";
+        get_log("%s", message);
+        SDL_Log("%s", message);
+        log_flush();
+        crt::exit_now(1);
+    }
     GpuContext& context = gpu_context();
     startup_timeline::mark("the renderer: its instance"); // (not original: round FEHOME3)
     finish_device_early(); // (NOT ORIGINAL - round QUITNET: begun beside the boot scripts - start_device_early)
     if (!context.create_instance()) {
         // (the text and the caption are the wrong way round)
-        MessageBoxA(nullptr, "Error" /* "Error" */,
-                    "Direct3D could not initialize. Please download and install DirectX 9.0 or higher."
-                    /* "Direct3D could not initialize. Please download and install DirectX 9.0 or higher." */,
-                    MB_OK);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Graphics initialization failed",
+                                 "The game could not initialize the graphics backend.", sys::sdl_window());
         return;
     }
     if (!context.adapter_ready()) {
@@ -655,17 +668,7 @@ void load_gamma()
     float red = kFlashChannel;
     float green = kFlashChannel;
     float blue = kFlashChannel;
-    HKEY key = nullptr;
-    if (RegOpenKeyExA(HKEY_CURRENT_USER, R"(Software\Activision\Tony Hawk's Underground 2\Settings\Gamma)", 0, KEY_READ,
-                      &key) == ERROR_SUCCESS) {
-        DWORD size = 4;
-        sys::query_registry_value(key, "R", nullptr, &red, &size);
-        size = 4;
-        sys::query_registry_value(key, "G", nullptr, &green, &size);
-        size = 4;
-        sys::query_registry_value(key, "B", nullptr, &blue, &size);
-        // (the key is left open)
-    }
+    sys::load_gamma_settings(red, green, blue);
     render::set_device_gamma(red, green, blue); // the gamma ramp
 }
 
@@ -673,9 +676,12 @@ void load_gamma()
 void show_disc_error()
 {
     auto& gfx = renderer();
-    if (const uint32_t timer = gfx.loading_bar_timer()) {
-        timeKillEvent(timer); // (the exe's import)
-        gfx.set_loading_bar_timer(0);
+    {
+        std::lock_guard lock(screen_2d().screen_mutex());
+        if (const uint32_t timer = gfx.loading_bar_timer()) {
+            SDL_RemoveTimer(timer);
+            gfx.set_loading_bar_timer(0);
+        }
     }
     if (!gpu_context().ready()) {
         init_direct_3d();

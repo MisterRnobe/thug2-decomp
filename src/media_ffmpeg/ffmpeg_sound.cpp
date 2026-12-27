@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <string>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -16,6 +19,7 @@
 #include <vector>
 
 #include "base/core/checked_index.h"
+#include "base/core/raw_view.h"
 #include "engine/audio/audio_device.h"
 #include "engine/audio/audio_handles.h"
 #include "media_ffmpeg/ffmpeg_api.h"
@@ -114,6 +118,35 @@ bool Sound::open(const AVStream* stream)
     channels_ = static_cast<uint32_t>(decoder_->ch_layout.nb_channels);
     block_ = channels_ * kSampleBytes;
     return frame_ != nullptr && rate_ != 0 && channels_ != 0;
+}
+
+// Standalone mono PCM takes keep their own duration, independent of Bink packets.
+void Sound::queue_voice()
+{
+    const std::scoped_lock lock(mutex_);
+    if (position_ != 0) return;
+    const auto offset = static_cast<size_t>(std::min<uint64_t>(skip_before_, voice_.size()));
+    queued_.insert(queued_.end(), voice_.data() + offset, voice_.data() + voice_.size());
+    position_ = voice_.size();
+}
+
+void Sound::load_voice(uint32_t key)
+{
+    const char* dir = std::getenv("THUG2_VOICE_DIR");
+    if (!dir || !*dir || rate_ != 44100 || channels_ != 1) return;
+    char name[32]{};
+    std::snprintf(name, sizeof(name), "/%08x.s16le", key);
+    std::ifstream file(std::string(dir) + name, std::ios::binary | std::ios::ate);
+    if (!file) return;
+    const auto bytes = static_cast<std::streamoff>(file.tellg());
+    if (bytes <= 0 || bytes % 2 || bytes > 2 * 44100 * 120) return;
+    file.seekg(0);
+    voice_.resize(static_cast<size_t>(bytes / 2));
+    if (!file.read(reinterpret_cast<char*>(voice_.data()), bytes)) {
+        voice_.clear();
+        return;
+    }
+    get_log("voice: replacement %08x, %u samples", key, static_cast<unsigned>(voice_.size()));
 }
 
 void Sound::decode(const AVPacket* packet)
@@ -291,10 +324,8 @@ void Sound::write(uint64_t from, uint64_t to, bool silence)
         return;
     }
     const std::span<const int16_t> samples = std::span<const int16_t>(queued_).subspan(queued_from_, bytes / kSampleBytes);
-    // (the samples as the buffer holds them: 16-bit little-endian, as in memory here)
-    staging_.resize(samples.size_bytes());
-    std::memcpy(staging_.data(), samples.data(), samples.size_bytes());
-    audio::device().write_buffer(buffer_, at, staging_);
+    // write_buffer copies synchronously, before the queue is advanced or compacted.
+    audio::device().write_buffer(buffer_, at, {raw::bytes(samples.data()), samples.size_bytes()});
     queued_from_ += samples.size();
     if (queued_from_ == queued_.size()) {
         queued_.clear();

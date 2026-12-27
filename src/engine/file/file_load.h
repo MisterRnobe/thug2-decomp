@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 // Low-level file access. Every call first offers itself to the .pre archive manager (when one exists);
 // if the file isn't in a loaded archive the call goes to disk, under the game's data\ folder.
@@ -29,6 +30,8 @@ bool is_present(const char* name);
 // (.tex -> .txx, .pre -> .prx).
 constexpr size_t kDiskPathSize = 256;     // a path on disk, as make_disk_path builds it
 constexpr size_t kOverlayPathSize = 260;  // a path the data overlay or a disk file is opened by
+// Override the data directory before installing the file sources. An empty path restores the default.
+void set_data_directory(std::string_view directory);
 void make_disk_path(std::span<char, kDiskPathSize> path, const char* name);
 
 // Open on disk only: "data\" + name, with forward slashes turned into backslashes, a leading

@@ -1,8 +1,14 @@
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/world.h"
+#endif
 // A scene mesh's in-place operations: see sub_mesh.h. The maths follows the original's x87 code (values kept in
 // maths::X87 where it keeps them in registers).
 
 #include "render_pc/sub_mesh.h"
 #include "render_pc/mesh_normals.h"
+#ifdef IPAD_COMPACT_SKIN
+#include "render_mobile/compact_skin.h"
+#endif
 #include "render_pc/mesh_smoothing.h"
 #include "render_pc/water_bodies.h"
 #include "render_pc/water_geometry.h"
@@ -38,7 +44,9 @@ using maths::X87;
 constexpr int kIdxStoreBytes = 0x18;
 constexpr int kIdxStoreKind = 0x65;
 constexpr int kTransformBytes = 0x40;
+#ifndef IPAD_COMPACT_SKIN
 constexpr uint32_t kUnpackedVertexBytes = 0x4C;
+#endif
 constexpr uint32_t kTriangleIndexBytes = 6;
 constexpr uint32_t kPositionBytes = 12;
 constexpr float kVerticalThreshold = 0.99F;
@@ -120,6 +128,9 @@ void MeshRef::add_vertex_buffers(int count)
 // 0x004D6E00
 void MeshRef::move_to(const maths::Vec4* position)
 {
+#ifdef THUG2_IOS_LEGACY
+    mobile::bounds_changed(this);
+#endif
     if (!transform) {
         transform = static_cast<float*>(memory::alloc(kTransformBytes));
         get_identity(transform_floats());
@@ -194,6 +205,9 @@ void MeshRef::place_by(const std::array<float, 3>& pivot, float radians, const s
 // 0x004D6FB0
 void MeshRef::turn_y(int turns)
 {
+#ifdef THUG2_IOS_LEGACY
+    mobile::bounds_changed(this);
+#endif
     if (turns <= 0) {
         return;
     }
@@ -302,8 +316,13 @@ MeshRef* MeshRef::replicate(bool share)
         copy->unknowna4_ = unknowna4_;
         copy->unknowna8_ = unknowna8_;
         if (per_vertex_data_) {
-            copy->per_vertex_data_ = static_cast<uint8_t*>(alloc_block(vertex_count_ * kUnpackedVertexBytes));
-            std::memcpy(copy->per_vertex_data_, per_vertex_data_, vertex_count_ * kUnpackedVertexBytes);
+#ifdef IPAD_COMPACT_SKIN
+            const auto bytes = mobile::compact_skin::allocation(vertex_count_, unknowna4_);
+#else
+            const auto bytes = vertex_count_ * kUnpackedVertexBytes;
+#endif
+            copy->per_vertex_data_ = static_cast<uint8_t*>(alloc_block(bytes));
+            std::memcpy(copy->per_vertex_data_, per_vertex_data_, bytes);
             copy->unknown9c_ = -1;
         }
         if (vertex_buffer_count_ > 1) {

@@ -3,7 +3,9 @@
 #include "game/online/vault_man.h"
 #include "platform/gamespy.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -98,6 +100,7 @@ void get_run(uint32_t script, script::Struct* params = nullptr)
 }
 
 // The semaphore (the threads set their request up while holding it).
+#ifdef _WIN32
 void get_stall(void* semaphore) { WaitForSingleObject(static_cast<HANDLE>(semaphore), INFINITE); }
 void get_release(void* semaphore) { ReleaseSemaphore(static_cast<HANDLE>(semaphore), 1, nullptr); }
 // A thread made suspended; the manager notes its id (set_room_id) before it starts.
@@ -109,6 +112,11 @@ HANDLE start_thread(LPTHREAD_START_ROUTINE thread, void* param)
     return handle; // (never closed)
 }
 
+#else
+// The offline vault starts no transfer threads.
+void get_stall(void*) {}
+void get_release(void*) {}
+#endif
 // NOT ORIGINAL (RT-C-19): whether `url` is the vault service's (kVaultService - none while it is empty). Every vault
 // request passes here (ghttp_get_ex / ghttp_post_ex below: the lists, the downloads - DownloadFile's URL comes from a
 // script - and the uploads).
@@ -316,7 +324,10 @@ void* VaultSearch::following_item()
 // --- the vault ---
 
 // 0x0054C1D0
-VaultMan::VaultMan() : semaphore_(CreateSemaphoreA(nullptr, 1, kMaxSemaphoreCount, nullptr))
+VaultMan::VaultMan()
+#ifdef _WIN32
+    : semaphore_(CreateSemaphoreA(nullptr, 1, kMaxSemaphoreCount, nullptr))
+#endif
 {
     categories_.make_head();
     search_.set_list_link(nullptr);
@@ -334,6 +345,7 @@ VaultMan::~VaultMan()
 // 0x0054A910
 void VaultMan::download(const DownloadRequest* request)
 {
+#ifdef _WIN32
     push_bottom_up();
     VaultMan* vault = get_vault();
     vault->transfer_ = kDownload;
@@ -353,11 +365,13 @@ void VaultMan::download(const DownloadRequest* request)
     ResumeThread(thread);
     get_release(vault->semaphore_);
     pop_heap();
+#endif
 }
 
 // 0x0054B370
 void VaultMan::start_list(const char* url)
 {
+#ifdef _WIN32
     // (the original uses `url` as sprintf's format)
     text::format_to(url_, "%s", url);
     progress_ = 0;
@@ -368,6 +382,7 @@ void VaultMan::start_list(const char* url)
     progress_script_ = kProgressScript;
     HANDLE thread = start_thread(&list_thread, this);
     ResumeThread(thread);
+#endif
 }
 
 // 0x0054B400
@@ -787,6 +802,7 @@ int VaultMan::on_file_downloaded(void* /*unused*/, int result, char* buffer, int
 // 0x0054AA10: DownloadFile file=<url>: the item, loaded when it comes (on_file_downloaded).
 bool download_file(script::Struct* params, script::Context /*context*/)
 {
+#ifdef _WIN32
     const char* file = "";
     params->fetch_text("file", &file, 0);
     DownloadRequest request{};
@@ -800,12 +816,16 @@ bool download_file(script::Struct* params, script::Context /*context*/)
     request.callback = code_address(&VaultMan::on_file_downloaded);
     online::VaultMan::download(&request);
     return true;
+#else
+    return false;
+#endif
 }
 
 // 0x0054B060: UploadFile type data description filename [score width length num_pieces num_gaps num_goals theme
 // tod_script is_male]: the upload on a thread (upload_thread).
 bool upload_file(script::Struct* params, script::Context /*context*/)
 {
+#ifdef _WIN32
     VaultMan* vault = get_vault();
     vault->set_transfer(VaultMan::kUpload);
     vault->set_outcome_val(0);
@@ -835,6 +855,9 @@ bool upload_file(script::Struct* params, script::Context /*context*/)
     ResumeThread(thread);
     get_release(vault->semaphore());
     return true;
+#else
+    return false;
+#endif
 }
 
 // 0x0054B240
@@ -854,6 +877,7 @@ bool cancel_file_transfer(script::Struct* /*params*/, script::Context /*context*
 // the uploads list, as an "Uploads" category).
 bool download_directory_list(script::Struct* params, script::Context /*context*/)
 {
+#ifdef _WIN32
     const Hub* manager = net_game_state().online_hub();
     VaultMan* vault = manager->managers().vault_man().get();
     const FriendsManager* buddies = manager->managers().presence_service().get();
@@ -882,6 +906,9 @@ bool download_directory_list(script::Struct* params, script::Context /*context*/
     get_logic_tasks()->queue_job(vault->task().get());
     pop_heap();
     return true;
+#else
+    return false;
+#endif
 }
 
 // 0x0054C460

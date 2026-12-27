@@ -1,0 +1,24 @@
+SE2
+Trace_TRG_G_TrickAttack_RestartNode -2623 0 5255 -43
+Trace_TRG_Restart_BlackHawk -3405 0 6089 -93
+Trace_TRG_Restart_Nose01 -2205 -1 7486 116
+Trace_TRG_CTF_Restart_Yellow -1070 0 6928 -68
+Trace_TRG_Team_Restart -4294 0 8229 -72
+Trace_TRG_CTF_Restart_Green -6026 0 8795 -100
+Trace_TRG_Restart_P01 -6582 0 7701 10
+Trace_Particle_Tesla02_Start -6739 333 4974 79
+Trace_TRG_CTF_Restart_Red -8219 90 4675 -162
+Trace_TRG_Restart_Ship -8434 -6 3997 98
+Trace_TRG_Restart_Lab01 -5259 9 3547 -171
+Trace_TRG_Restart_Wall01 -5456 156 2328 66
+Trace_TRG_CTF_Restart_Blue -2553 156 3592 160
+Trace_JH_warpsuck_Start02 1308 1601 -6890 -84
+Trace_JH_warpsuck_Start01 8409 3672 -7664 136
+Trace_JH_warpblow_Start01 13157 4228 9738 79
+Trace_JH_warpblow_Start03 9788 7485 19131 -20
+Trace_JH_warpsuck_Start03 -3568 6042 29905 7
+Trace_JH_warpsuck_Start04 -6912 3135 23726 -152
+Trace_JH_warpblow_Start04 -16386 1803 16628 -2
+Trace_JH_warpsuck_Start -16098 1981 8180 -66
+Trace_JH_warpblow_Start -15803 1981 98 178
+Trace_JH_warpblow_Start02 -15635 3044 -11399 179

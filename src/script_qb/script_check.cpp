@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-#include <windows.h>
+#include "platform/crt.h"
 
 #include "base/core/checked_index.h"
 #include "base/core/checksums.h"
@@ -1030,7 +1030,7 @@ public:
         hooks = {};
         // (the check is the whole run: the game ends here, its log closed by the platform layer's exit)
 
-        ExitProcess(0);
+        crt::exit_now(0);
     }
 
 private:

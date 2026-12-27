@@ -3,6 +3,9 @@
 // disassembly of 0x00526260-0x00529F62.
 
 #include "base/maths/x87.h"
+#if defined(__APPLE__) && defined(__arm__)
+#include "platform/run_input.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -327,6 +330,14 @@ void FootMovement::update_control()
             full = true;
         }
     }
+#if defined(__APPLE__) && defined(__arm__)
+    if(island::run_input::owner==static_cast<GameEntity*>(entity())){
+        control.x=island::run_input::x;
+        control.z=island::run_input::z;
+        magnitude=1.0F;
+        full=stick_steers_=true;
+    }
+#endif
     if (phase_.state == 0 && locked_to_heading_) {
         if (skater::career_physics::differs(skater::career_physics::EngineDifference::kWalkGroundControlScalar)) {
             // (round T1WALK) THUG.exe 0x00464BB3-0x00464C2D: the push only as far as it points along the facing

@@ -1,11 +1,12 @@
 // Shadows: see shadow_base.h.
 
 #include "render_pc/shadow_base.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/world.h"
+#endif
 #include "base/maths/view_transforms.h"
 #include "base/maths/x87.h"
 #include "engine/gfx/mesh_formats.h"
-
-#include <windows.h>
 
 
 #include <algorithm>
@@ -460,6 +461,10 @@ void draw_shadows(const void* /*unused*/, std::span<MeshRef* const> meshes)
             renderer().set_depth_bias(kShadowDepthBias);
             gpu().set_render_state(GpuRenderState::kDepthBias, kShadowDepthBiasBits);
         }
+#ifdef THUG2_IOS_LEGACY
+        static std::vector<ShadowCornerPoint> receivers;
+        receivers.clear();
+#endif
         for (const MeshRef* const mesh : meshes) {
             if ((mesh->flags() & 2) != 0U) {
                 continue;
@@ -472,11 +477,23 @@ void draw_shadows(const void* /*unused*/, std::span<MeshRef* const> meshes)
             project_shadow_vertices(std::span<const float>(mesh->positions(), 3 * static_cast<size_t>(mesh->position_count())), to_texture.data());
             const int triangles = clip_shadow_triangles(std::span<const uint16_t>(mesh->triangles(), 3 * static_cast<size_t>(mesh->triangle_count())));
             if (triangles != 0) {
-                gpu().draw_from_memory(GpuPrimitive::kTriangleList, triangles, shadow_triangles().data(),
-                                       sizeof(ShadowCornerPoint));
+#ifdef THUG2_IOS_LEGACY
+                if (mobile::enabled) {
+                    const auto points = shadow_triangles().first(static_cast<size_t>(triangles) * 3);
+                    receivers.insert(receivers.end(), points.begin(), points.end());
+                } else
+#endif
+                {
+                    gpu().draw_from_memory(GpuPrimitive::kTriangleList, triangles, shadow_triangles().data(),
+                                           sizeof(ShadowCornerPoint));
+                }
                 renderer().count_draw(triangles); // the frame's draw calls and triangles
             }
         }
+#ifdef THUG2_IOS_LEGACY
+        if (!receivers.empty() && !mobile::draw_shadow(caster->target->texture, receivers.data(), receivers.size()))
+            gpu().draw_from_memory(GpuPrimitive::kTriangleList, receivers.size() / 3, receivers.data(), sizeof(ShadowCornerPoint));
+#endif
         set_view_and_projection(saved_view, saved_projection, 0);
     }
     set_pixel_shader(nullptr, nullptr);

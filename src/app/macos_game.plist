@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Tony Hawk’s Underground 2</string>
+    <key>CFBundleDisplayName</key><string>Tony Hawk’s Underground 2</string>
+    <key>CFBundleIdentifier</key><string>org.thug2decomp.game</string>
+    <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <key>CFBundleIconFile</key><string>THUG2.icns</string>
+    <key>SDL_FILESYSTEM_BASE_DIR_TYPE</key><string>parent</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

@@ -29,6 +29,34 @@ long set_registry_value(void* key, const char* name, DWORD type, const void* dat
     return RegSetValueExA(static_cast<HKEY>(key), name, 0, type, raw::bytes(data), size);
 }
 
+void load_gamma_settings(float& red, float& green, float& blue)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER, R"(Software\Activision\Tony Hawk's Underground 2\Settings\Gamma)", 0, KEY_READ,
+                      &key) == ERROR_SUCCESS) {
+        DWORD size = 4;
+        sys::query_registry_value(key, "R", nullptr, &red, &size);
+        size = 4;
+        sys::query_registry_value(key, "G", nullptr, &green, &size);
+        size = 4;
+        sys::query_registry_value(key, "B", nullptr, &blue, &size);
+        RegCloseKey(key);
+    }
+}
+
+void save_gamma_settings(float red, float green, float blue)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExA(HKEY_CURRENT_USER, R"(Software\Activision\Tony Hawk's Underground 2\Settings\Gamma)", 0,
+                        nullptr, 0, KEY_READ | KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+        return;
+    }
+    sys::set_registry_value(key, "R", REG_DWORD, &red, 4);
+    sys::set_registry_value(key, "G", REG_DWORD, &green, 4);
+    sys::set_registry_value(key, "B", REG_DWORD, &blue, 4);
+    RegCloseKey(key);
+}
+
 void write_default_setting(const char* name, uint32_t value)
 {
     HKEY key = nullptr;

@@ -6,7 +6,7 @@
 #include "game/skate/level_intro_script.h"
 #include "game/skate/resident_front_end.h"
 #include "engine/net/net_lists.h"
-#include <windows.h>
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -273,7 +273,7 @@ void Skate::start_callback()
     // after the movies - nothing that is loaded next waits for anything begun before it.
     if (!view_shown) {
         startup_timeline::mark("the start-up picture's pause (2 s)");
-        Sleep(kStartupPauseMs);
+        SDL_Delay(kStartupPauseMs);
     }
     // Not original - THUGPRO's own CAS parts from the user's install, the CAS lists being loaded (TP-R10; the main loop
     // asks too, until they are).

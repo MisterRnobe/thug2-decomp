@@ -289,4 +289,11 @@ add_library(thug2_game STATIC
     commands/node_object_cfuncs.cpp
     rider/walk_hang.cpp
 )
+if(APPLE AND THUG2_GAMESPY_SDK)
+    target_compile_definitions(thug2_game PRIVATE THUG2_MACOS_GAMESPY)
+endif()
 target_link_libraries(thug2_game PUBLIC thug2_engine)
+
+if(APPLE)
+    target_link_libraries(thug2_game PRIVATE SDL3::SDL3)
+endif()

@@ -2,6 +2,9 @@
 // timer callback that draws the loading screen while the game loads).
 // Contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md (PartyMod's changes in it).
 
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/gles/effects.h"
+#endif
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +14,6 @@
 #include "render_pc/loading_bar.h"
 #include "engine/gfx/render_constants.h"
 
-#include <windows.h>
 #include <array>
 
 #include "render_pc/loading_console_panel.h"
@@ -97,7 +99,10 @@ void draw_quad(float x0, float y0, float x1, float y1, uint32_t left, uint32_t r
                                       {.x = x0, .y = y1, .z = 1.0F, .rhw = 1.0F, .color = left},
                                       {.x = x1, .y = y0, .z = 1.0F, .rhw = 1.0F, .color = right},
                                       {.x = x1, .y = y1, .z = 1.0F, .rhw = 1.0F, .color = right}}};
-    gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(BarVertex));
+#ifdef THUG2_IOS_LEGACY
+    if (!gles::draw_effect(gles::Effect::Flat, nullptr, quad.data()))
+#endif
+        gpu().draw_from_memory(GpuPrimitive::kTriangleStrip, 2, quad.data(), sizeof(BarVertex));
 }
 // The C runtime's _ftol2 (0x006236FC): truncated to a 64-bit integer, its low half (NaN and infinities: 0).
 int ftol(X87 value) { return static_cast<int>(static_cast<int64_t>(value)); }
@@ -139,10 +144,13 @@ void update_loading_bar_colors()
 // transparent), the gradient over its whole width, and the part not reached yet covered with the border colour
 // again. The bar fills with time (the seconds DisplayLoadingScreen was given), not with what has loaded; it stops
 // full. Not original: the loading console's panel (engine/gfx/loading_console.h) is drawn before the scene ends.
-void __stdcall draw_loading_screen_frame(unsigned int /*unused*/, unsigned int /*unused*/, DWORD_PTR /*unused*/,
-                                         DWORD_PTR /*unused*/, DWORD_PTR /*unused*/)
+void draw_loading_screen_frame(uint32_t id)
 {
-    if ((renderer().loading_bar_timer() == 0U) || !engine_parts().loading_screen_up()) {
+    std::lock_guard lock(render::screen_2d().screen_mutex());
+    if (renderer().loading_bar_timer() != id) {
+        return;
+    }
+    if (!engine_parts().loading_screen_up()) {
         return;
     }
     // Not original - the editor mode's loading dialog draws instead (loading_dialog_panel.h); its bar follows this
@@ -152,7 +160,6 @@ void __stdcall draw_loading_screen_frame(unsigned int /*unused*/, unsigned int /
             static_cast<float>(X87(screen_2d().tick_seconds()) + screen_2d().elapsed_seconds()));
         return;
     }
-    WaitForSingleObject(screen_2d().screen_mutex(), INFINITE);
     gpu().begin_scene();
     render::draw_loading_screen_picture(); // the picture, full screen
     draw_progress_bar(X87(screen_2d().tick_seconds()) + screen_2d().elapsed_seconds());
@@ -160,7 +167,6 @@ void __stdcall draw_loading_screen_frame(unsigned int /*unused*/, unsigned int /
     gfx::loading_console::draw_panel();
     gpu().end_scene();
     gpu().present();
-    ReleaseMutex(screen_2d().screen_mutex());
 }
 
 // (0x004B6FF0's middle) The bar at `elapsed` seconds (kept as its time), over what the scene holds.
@@ -201,12 +207,5 @@ void draw_progress_bar(X87 elapsed)
     draw_quad(static_cast<float>(filled), top_f, frame_right_f, bottom_f, border_argb(), border_argb());
     gpu().set_render_state(GpuRenderState::kZEnable, 1);
 }
-
-} // namespace render
-
-namespace render {
-
-// 0x00640D10 (a static initialiser): the loading screen's lock, a mutex nobody owns.
-void create_screen_mutex() { screen_2d().screen_mutex() = CreateMutexA(nullptr, FALSE, nullptr); }
 
 } // namespace render

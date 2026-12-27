@@ -1,14 +1,32 @@
+#ifdef IPAD_WATER_SNAPSHOT
+#include "render_mobile/water_snapshot.h"
+#endif
 // The per-frame 3D render: the camera's matrices and the motion blur pass, with PartyMod's widescreen
 // display region and black bars (contains code from PartyMod (MIT, (c) 2024 PARTYMANX) - see THIRD_PARTY_NOTICES.md).
 
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/gles/effects.h"
+#endif
+#if defined(IPAD_GPU_PROFILE) || defined(IPAD_CITY_ROUTE)
+#include "render_mobile/gles/jump_trace.h"
+#include "platform/walk_cache.h"
+#endif
 #include "render_pc/draw_frame.h"
 #include "render_pc/frame_interp.h"
 #include "base/maths/view_transforms.h"
 #include "base/maths/x87.h"
 #include "engine/gfx/mesh_formats.h"
 #include "engine/gfx/render_camera.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/mobile_range.h"
+#include "engine/gfx/mesh_records.h"
+#endif
 #include "render_pc/device.h"
 #include "engine/gfx/gpu.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/mobile_particles.h"
+#include "engine/gfx/render_camera.h"
+#endif
 #include "engine/gfx/gpu_handles.h"
 #include "render_pc/pc_scene.h"
 #include "render_pc/view_mode.h"
@@ -397,6 +415,9 @@ ViewShape view_shape_of(ViewShape shape, CameraLens lens)
 void choose_camera(const maths::Mat4* orientation, const maths::Vec4* position, CameraLens lens,
                    bool infinite)
 {
+#ifdef IPAD_WATER_SNAPSHOT
+    water_snapshot::camera(orientation, position, lens, infinite);
+#endif
     const auto angle = lens.angle;
     const auto aspect = lens.aspect;
     const auto zoom = lens.zoom;
@@ -524,7 +545,10 @@ void draw_screen_blur()
         }
     }
     if (effects_state().bloom_on() != 0U) {
-        get_bloom();
+#ifdef IPAD_GPU_PROFILE
+        if (gles::trace::probe != gles::trace::Probe::noBloom)
+#endif
+            get_bloom();
     }
     set_render_state(RenderStateId::kAddressMode0, kClampBothWays);
     set_render_state(RenderStateId::kZWrite, 0);
@@ -606,7 +630,10 @@ void draw_screen_blur()
     if (effects_state().screen_blur_frames() > 2) {
         set_render_state(kAlphaBlendState, 1);
         set_texture(0, other);
-        draw_primitive_up(kTriangleStrip /* triangle strip */, 2, quad.data(), sizeof(ScreenVertex));
+#ifdef THUG2_IOS_LEGACY
+        if (!gles::draw_effect(gles::Effect::Copy, other, quad.data()))
+#endif
+            draw_primitive_up(kTriangleStrip /* triangle strip */, 2, quad.data(), sizeof(ScreenVertex));
         renderer().count_draw(2); // the frame's draw calls and triangles
     }
     // ...then `texture` onto the back buffer, cleared first to the fog colour (with fog and distance clipping
@@ -619,7 +646,10 @@ void draw_screen_blur()
     clear_target(fogged ? engine_parts().fog_colour() : renderer().render_camera().background_colour_);
     set_render_state(kAlphaBlendState, 0);
     set_texture(0, texture);
-    draw_primitive_up(kTriangleStrip, 2, quad.data(), sizeof(ScreenVertex));
+#ifdef THUG2_IOS_LEGACY
+    if (!gles::draw_effect(gles::Effect::Copy, texture, quad.data()))
+#endif
+        draw_primitive_up(kTriangleStrip, 2, quad.data(), sizeof(ScreenVertex));
     set_render_state(kAlphaBlendState, 1);
     renderer().count_draw(2);
     for (int i = 0; i < 4; ++i) {
@@ -738,7 +768,16 @@ std::array<float, 4> rect_within(const DeviceViewport& whole, const DeviceViewpo
 
 void draw_scene_group(PcScene* scene, int pass, int viewport)
 {
-    draw_scene(scene->meshes(), {.flags = static_cast<uint32_t>(pass), .viewport = viewport});
+    ScenePass request{.flags = static_cast<uint32_t>(pass), .viewport = viewport};
+#ifdef THUG2_IOS_LEGACY
+    request.world_geometry = (pass == kMainScenePasses || pass == kSkyFreeScenePasses) && !scene->is_sky();
+    if (mobile_range::metres && !scene->is_sky() && !(pass & kRenderNoCulling)) {
+        request.keep = [](const MeshRef* mesh) {
+            return !mobile_range::outside(renderer().render_camera().position, mesh->centre(), mesh->radius());
+        };
+    }
+#endif
+    draw_scene(scene->meshes(), request);
 }
 void set_pass(int pass) { draw_instance_batch({.flags = static_cast<uint32_t>(pass), .viewport = 0}); }
 // No world transform (set_world_transform's null: the original passes 0).
@@ -959,17 +998,75 @@ void draw_viewport(int index)
     auto* view_camera = static_cast<gfx::ViewCam*>(camera);
     const float world_near = ext::near_plane(view_camera, kDefaultNearZ);
 
+#ifdef IPAD_WATER_SNAPSHOT
+    water_snapshot::begin();
+#endif
     // The world: every scene but the sky.
     {
         const float angle = lens_angle(ext::view_angle(view_camera, camera_angle(camera)));
         stored_near_z() = world_near;
         const maths::Vec4* position = viewer_location(camera);
-        choose_camera(cam_orientation(camera), position, {.angle = angle, .aspect = aspect, .zoom = 1.0F}, false);
+        const maths::Mat4* frame = cam_orientation(camera);
+#ifdef IPAD_CITY_ROUTE
+        // Lock the world view to the same recorded pose even if a swap skips a tick.
+        namespace wc=island::walk_cache;
+        if(wc::nearPlane)stored_near_z()=float(wc::nearPlane);
+        if((wc::sweep || wc::benchmark || wc::auditing || island::arch::armed) && index==0){
+            static maths::Vec4 origin, pos;
+            static maths::Mat4 orientation;
+            if(!wc::step){
+                origin=*position; orientation=*frame;
+                if(wc::hospitalView>=0){
+                    constexpr float d=.70710678f;
+                    constexpr float headings[][2]={{1,0},{d,d},{0,1},{-d,d},{-1,0},{-d,-d},{0,-1},{d,-d}};
+                    const auto& dir=headings[wc::hospitalView%8];
+                    origin.x=2099;origin.y=95;origin.z=752;
+                    auto& b=core::at(orientation.row,2);
+                    auto& u=core::at(orientation.row,1);
+                    auto& r=core::at(orientation.row,0);
+                    b.x=-dir[0]*.983844f;b.y=.179029f;b.z=-dir[1]*.983844f;
+                    u.x=dir[0]*.179029f;u.y=.983844f;u.z=dir[1]*.179029f;
+                    r.x=b.z/.983844f;r.y=0;r.z=-b.x/.983844f;
+                }else if(!wc::harbor){
+                    origin.x=-2850.4998f;origin.y=207.8178f;origin.z=-1600.2334f;
+                    auto& b=core::at(orientation.row,2);
+                    auto& u=core::at(orientation.row,1);
+                    auto& r=core::at(orientation.row,0);
+                    b.x=.301481f;b.y=.179029f;b.z=-.936514f;
+                    u.x=-.054860f;u.y=.983844f;u.z=.170417f;
+                    r.x=u.y*b.z-u.z*b.y;r.y=u.z*b.x-u.x*b.z;r.z=u.x*b.y-u.y*b.x;
+                }else{
+                    origin.x=480.3187f;origin.y=81.4428f;origin.z=2457.198f;
+                    auto& b=core::at(orientation.row,2);
+                    auto& u=core::at(orientation.row,1);
+                    auto& r=core::at(orientation.row,0);
+                    b.x=.426281f;b.y=.179029f;b.z=.886698f;
+                    u.x=-.077570f;u.y=.983844f;u.z=-.161352f;
+                    r.x=u.y*b.z-u.z*b.y;r.y=u.z*b.x-u.x*b.z;r.z=u.x*b.y-u.y*b.x;
+                }
+                wc::moveX=-core::at(orientation.row,2).x;
+                wc::moveZ=-core::at(orientation.row,2).z;
+            }
+            pos=origin;pos.x+=wc::step*2.f*wc::moveX;pos.z+=wc::step*2.f*wc::moveZ;
+            position=&pos;frame=&orientation;
+        }
+        if(wc::timed && index==0 && wc::slot<3001){
+            struct Pose { maths::Vec4 position; maths::Mat4 frame; bool valid; };
+            static Pose path[3001]{};
+            auto& pose=path[wc::slot];
+            if(!wc::lap && !pose.valid)pose={*position,*frame,true};
+            if(pose.valid){
+                position=&pose.position;
+                frame=&pose.frame;
+                ++wc::poses;
+            }
+        }
+#endif
+        choose_camera(frame, position, {.angle = angle, .aspect = aspect, .zoom = 1.0F}, false);
         // Not original - the extensions (engine/ext/extension.h): the view's projection noted (the level editor's
         // mouse ray and outlines; the camera for the screenshot key's sidecar).
         // Original behaviour: nothing.
         const DeviceViewport& drawn = renderer().device_viewport();
-        const maths::Mat4* frame = cam_orientation(camera);
         const ext::ViewNote note = {
             .camera = view_camera,
             .viewport = index,
@@ -1120,10 +1217,27 @@ void draw_viewport(int index)
     // (not original - round HAZE: [debug] particles=0 draws none - neither the raster's nor the rays' (their capture is
     // these draws), so a scene with and without them measures their own light; the systems still run in the step)
     static build_info::LiveInt particles_drawn{"debug", "particles", 1};
-    if (particles_drawn.on()) {
-        flexible_particle_manager()->render_systems(index > 0);
+    bool show_particles = particles_drawn.on();
+#ifdef THUG2_IOS_LEGACY
+    show_particles = show_particles && mobile_particles::mode != mobile_particles::Mode::off;
+#endif
+#ifdef IPAD_CITY_ROUTE
+    show_particles &= !island::walk_cache::hideParticles;
+    gles::trace::mark(gles::trace::Boundary::particles);
+#endif
+    if (show_particles) {
+#ifdef IPAD_WATER_LAYERS
+        if (mobile_particles::waterPass != mobile_particles::WaterPass::ribbons)
+#endif
+            flexible_particle_manager()->render_systems(index > 0);
         objects::particle_hub()->draw_particles();
+#ifdef THUG2_IOS_LEGACY
+        mobile_particles::finish_layer();
+#endif
     }
+#ifdef IPAD_CITY_ROUTE
+    gles::trace::mark(gles::trace::Boundary::afterParticles);
+#endif
     rt::set_particles_drawing(false);
     rt_apart::set_particle_passes(false);
     set_render_state(RenderStateId::kZWrite, 1);
@@ -1355,6 +1469,9 @@ void build_all_scenes_collision() { build_scenes_collision(); }
 // 0x004B2D80
 void draw_world()
 {
+#ifdef IPAD_CITY_ROUTE
+    gles::trace::mark(gles::trace::Boundary::world);
+#endif
     // Not original - the extensions (engine/ext/extension.h; the level editor: its frame - flying, picking,
     // dragging - which runs while the game is paused).
     // Original behaviour: nothing.
@@ -1441,8 +1558,21 @@ void draw_world()
             set_display_region();
         }
         set_viewport();
-        copy_screen_quarter();
+#ifdef IPAD_CITY_ROUTE
+        gles::trace::mark(gles::trace::Boundary::post);
+#endif
+#ifdef IPAD_GPU_PROFILE
+        gles::trace::checkpoint(0);
+        if (gles::trace::probe != gles::trace::Probe::noBloom)
+#endif
+            copy_screen_quarter();
         draw_screen_blur();
+#ifdef IPAD_CITY_ROUTE
+        gles::trace::mark(gles::trace::Boundary::hud);
+#endif
+#ifdef IPAD_GPU_PROFILE
+        gles::trace::checkpoint(1);
+#endif
         const bool fog = renderer().fog_active() != 0;
         change_fog(false);
         // Originally from PartyMod Fixes (its call at 0x004B341D): the 2D pass (0x004DFB90 in the original), then black bars over what's

@@ -2,10 +2,12 @@
 // collision_events.h).
 
 #include "game/rider/collision_events.h"
+
+#include "base/core/str.h"
 #include "base/core/enum_ops.h"
 #include "game/rider/core_physics.h"
 
-#include <windows.h>
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <cmath>
@@ -84,7 +86,7 @@ constexpr float kStill = 1.0F;    // ... or the speed through (almost) zero
 constexpr int kMostAirFrames = 20;
 constexpr float kTeleport = 300.0F; // a frame's move past this starts the history again
 constexpr float kSameSpot = 40.0F;
-constexpr DWORD kSpotQuietMs = 1000;
+constexpr uint32_t kSpotQuietMs = 1000;
 constexpr int kPathRecords = 32;
 
 struct Ray {
@@ -170,7 +172,7 @@ MarkRing& mark_ring()
 
 struct Spot {
     std::array<float, 3> at;
-    DWORD time;
+    uint32_t time;
     int repeats;
 };
 // NOT ORIGINAL - the spots' ring and the slot for the next. Made on first use, never destroyed (spot_ring()).
@@ -241,7 +243,7 @@ std::string get_level_name()
         return "-";
     }
     std::string name = get_name_of(load);
-    if (name.size() > kLoadPrefixLength && _strnicmp(name.c_str(), "Load_", kLoadPrefixLength) == 0) {
+    if (name.size() > kLoadPrefixLength && text::starts_with_caseless(name, "Load_")) {
         name.erase(0, kLoadPrefixLength);
     }
     return name;
@@ -330,7 +332,7 @@ Face get_probe(const std::array<float, 3>& from, const std::array<float, 3>& to,
 // Whether to leave this spot out (again within a second); `repeats`: those left out since its last line.
 bool quiet_spot(const std::array<float, 3>& at, int* repeats)
 {
-    const DWORD now = GetTickCount();
+    const uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
     for (Spot& spot : spot_ring().spots_) {
         if (spot.time == 0U) {
             continue;

@@ -1,0 +1,4 @@
+#pragma once
+namespace render::metal {
+inline constexpr char kShaderSource[] = R"msl(@THUG2_METAL_SOURCE@)msl";
+}

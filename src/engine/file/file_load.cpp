@@ -1,10 +1,12 @@
 #include "engine/file/file_load.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <array>
 #include <chrono>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -24,8 +26,6 @@
 namespace file {
 
 namespace {
-constexpr size_t kDataPrefixSize = 6;      // "data\" and its NUL
-constexpr int kDataPrefixLength = 5;
 constexpr size_t kDevelopmentPrefixLength = 15; // the paths written for the original development machine start with this many characters
 constexpr int kDiskPathLast = 255;         // the last index of a disk path that keeps room for the NUL
 static_assert(kOverlayPathSize == fs::kLoosePathSize, "a loose copy's path is the overlay's");
@@ -45,6 +45,7 @@ constexpr fs::OpenSpec kOverlayFileRead{.access = fs::Access::kRead, .sharing = 
 struct FileLoadState {
     bool handled_by_archive_{};
     int use_alternate_drive_{};
+    std::string data_prefix_{"data\\"};
 };
 
 FileLoadState& file_load_state()
@@ -111,16 +112,27 @@ void note_opened(const char* name, Hdl file, bool archive)
 
 bool& archive_handled() { return handled_by_archive(); }
 
+void set_data_directory(std::string_view directory)
+{
+    auto& prefix = file_load_state().data_prefix_;
+    prefix.assign(directory.empty() ? std::string_view("data") : directory);
+    if (!prefix.ends_with('/') && !prefix.ends_with('\\')) {
+        prefix += '\\';
+    }
+}
+
 void make_disk_path(std::span<char, kDiskPathSize> path, const char* name)
 {
-    std::memcpy(path.data(), "data\\", kDataPrefixSize);
+    const auto& prefix = file_load_state().data_prefix_;
+    const auto prefix_length = std::min(prefix.size(), static_cast<size_t>(kDiskPathLast));
+    std::memcpy(path.data(), prefix.data(), prefix_length);
     // Paths written for the original development machine.
     std::string_view text(name);
     if (text.starts_with(
             "c:")) { // (a shorter name than the prefix: the original read on past its end; nothing is left here)
         text = text.size() > kDevelopmentPrefixLength ? text.substr(kDevelopmentPrefixLength) : std::string_view();
     }
-    int length = kDataPrefixLength;
+    int length = static_cast<int>(prefix_length);
     for (const char character : text) {
         if (length >= kDiskPathLast) {
             break;
@@ -129,6 +141,9 @@ void make_disk_path(std::span<char, kDiskPathSize> path, const char* name)
     }
     core::at(path, length) = '\0';
 
+    if (length < 3) {
+        return;
+    }
     const char last = core::at(path, length - 1);
     if (last == 'x' && core::at(path, length - 2) == 'e' && core::at(path, length - 3) == 't') {
         core::at(path, length - 2) = 'x'; // .tex -> .txx

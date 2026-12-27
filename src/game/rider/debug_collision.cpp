@@ -50,7 +50,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <windows.h>
+#include <SDL3/SDL_timer.h>
 #include <array>
 #include <span>
 
@@ -137,7 +137,7 @@ bool get_skater_position(const objects::Rider* skater, std::array<float, 3>& pos
 struct Recent {
     const void* what;
     int face;
-    DWORD time;
+    uint64_t time;
 };
 std::array<Recent, kRecentCapacity>& stored_recent()
 {
@@ -148,7 +148,7 @@ std::array<Recent, kRecentCapacity>& stored_recent()
 // (debug_collision_state()).
 struct DebugCollisionState {
     int next_recent_ = 0;
-    DWORD second_start_ = 0;
+    uint64_t second_start_ = 0;
     int lines_this_second_ = 0;
 };
 
@@ -160,7 +160,7 @@ DebugCollisionState& debug_collision_state()
 
 bool should_log(const void* what, int face)
 {
-    const DWORD now = GetTickCount();
+    const uint64_t now = SDL_GetTicks();
     if (now - debug_collision_state().second_start_ >= kSecondMs) {
         debug_collision_state().second_start_ = now;
         debug_collision_state().lines_this_second_ = 0;

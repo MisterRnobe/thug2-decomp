@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <array>
+#include <span>
 
 #include "base/core/api.h"
 #include "base/core/layout_32bit.h"
@@ -49,6 +50,7 @@ void sort_occluders();
 void activate_occluder_poly(uint32_t checksum, bool enabled);
 // 0x004D8CC0: forget every polygon and occluder.
 void clear_occluder_polys();
+std::span<const OccluderPolygon> occluder_polygons();
 // 0x004D8CE0: make up to four more enabled polygons occluders (while there's room), carrying on from the last.
 void add_occluders();
 // 0x004D8D70: add a polygon (four corners; its normal from the first, second and fourth).

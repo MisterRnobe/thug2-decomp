@@ -2,7 +2,9 @@
 
 #include "game/online/gamenet_handlers.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +43,12 @@
 #include "formats/byte_stream.h"
 #include "base/core/checked_index.h"
 #include "wire/net_wire.h"
+#ifdef _WIN32
 #include "platform/registry.h"
+#elif defined(__APPLE__)
+#include "platform/platform_config.h"
+#include "platform/run_log.h"
+#endif
 #include "wire/message_ids.h"
 #include "wire/object_updates.h"
 #include "game/online/player_info.h"
@@ -76,6 +83,7 @@ constexpr int kParkMapSize = 15000;
 // 0x0052D6A0
 void get_cd_key(char* key)
 {
+#ifdef _WIN32
     static const auto kPath = std::to_array("Software\\Activision\\Tony Hawk's Underground 2");
     std::array<char, 100> value = {};
     DWORD size = sizeof(value);
@@ -100,6 +108,13 @@ void get_cd_key(char* key)
     const size_t length = strnlen(value.data(), sizeof(value));
     std::memcpy(key, value.data(), length);
     core::at(std::span<char>(key, sizeof(value) + 1), length) = '\0';
+#elif defined(__APPLE__)
+    if (!build_info::fetch_text("Network", "CDKey", "", key, 101)) {
+        get_log("LAN join: set [Network] CDKey in thug2-decomp.ini to your game's product key");
+    }
+#else
+    *key = '\0';
+#endif
 }
 
 // 0x0052D7B0

@@ -18,6 +18,9 @@
 #include "engine/memory/arena_alloc.h"
 #include "engine/objects/objects_shared.h"
 namespace objects {
+#ifdef IPAD_ENTITY_DENSE
+void invalidate_tick_order(ObjectHubBase*);
+#endif
 
 namespace {
 constexpr uint32_t kAllBitsSet = 0xFFFFFFFF; // (text unknown)
@@ -48,7 +51,13 @@ Entity* object_of(memory::ListNode* node) { return node ? static_cast<Entity*>(n
 ObjectHubBase::ObjectHubBase() { entities_.make_head(); }
 
 // 0x00461B50
-ObjectHubBase::~ObjectHubBase() { entities_.uncouple(); }
+ObjectHubBase::~ObjectHubBase()
+{
+#ifdef IPAD_ENTITY_DENSE
+    invalidate_tick_order(this);
+#endif
+    entities_.uncouple();
+}
 
 // 0x00461A00
 void ObjectHubBase::enrol_subject(Entity* object)
@@ -56,6 +65,9 @@ void ObjectHubBase::enrol_subject(Entity* object)
     EventWaitBoard* tracker = get_tracker();
     object->set_park_owner(this);
     add_node_by_priority(&entities_, &object->list_link());
+#ifdef IPAD_ENTITY_DENSE
+    invalidate_tick_order(this);
+#endif
     restart_walks_ = kAllBitsSet;
     if (object->ident() == kUnassignedId) {
         object->change_serial(tracker->fetch_distinct_id());
@@ -79,6 +91,9 @@ void ObjectHubBase::drop_entity_registration(Entity* object)
         node->set_next(node);
         node->set_prev(node);
         object->set_park_owner(nullptr);
+#ifdef IPAD_ENTITY_DENSE
+        invalidate_tick_order(this);
+#endif
         restart_walks_ = kAllBitsSet;
     }
 }

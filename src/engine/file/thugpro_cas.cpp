@@ -3,7 +3,9 @@
 
 #include "engine/file/thugpro_cas.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -255,16 +257,20 @@ std::vector<uint8_t> read_whole_file(const std::string& path)
 
 std::string install_folder()
 {
-    if (std::string folder = platform::ini_text(game_folder_path("thug2-decomp.ini").c_str(), "features",
-                                                "thugpro_folder", "", MAX_PATH - 1);
-        !folder.empty()) {
+    const std::string folder = config_text("features", "thugpro_folder", "");
+    if (!folder.empty()) {
         return folder;
     }
-    const std::string local = platform::environment("LOCALAPPDATA"); // (UTF-8: a user name outside the code page)
-    if (local.empty()) {
+#ifdef _WIN32
+    std::array<char, MAX_PATH> local = {};
+    const DWORD length = GetEnvironmentVariableA("LOCALAPPDATA", local.data(), sizeof(local));
+    if ((length == 0U) || length >= sizeof(local)) {
         return "";
     }
-    return local + "\\THUG Pro";
+    return std::string(local.data()) + "\\THUG Pro";
+#else
+    return {};
+#endif
 }
 
 } // namespace

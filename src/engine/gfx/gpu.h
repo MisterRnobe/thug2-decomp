@@ -242,12 +242,13 @@ inline constexpr uint32_t kUsageRenderTarget = 1;
 // a call's result: success, and the answer "not yet" (S_FALSE: a query whose count is not ready)
 inline constexpr long kResultOk = 0;
 inline constexpr long kResultNotReady = 1;
+inline constexpr long kResultFail = static_cast<int32_t>(0x80004005U);
 // a call's result: the device is lost (D3DERR_DEVICELOST: test_cooperative_level), and a thing not found
 // (D3DERR_NOTFOUND: a query that was never begun)
-inline constexpr long kResultDeviceLost = static_cast<long>(0x88760868U);
-inline constexpr long kResultNotFound = static_cast<long>(0x88760866U);
+inline constexpr long kResultDeviceLost = static_cast<int32_t>(0x88760868U);
+inline constexpr long kResultNotFound = static_cast<int32_t>(0x88760866U);
 // a call's result: an argument the API refused (D3DERR_INVALIDCALL)
-inline constexpr long kResultInvalidCall = static_cast<long>(0x8876086CU);
+inline constexpr long kResultInvalidCall = static_cast<int32_t>(0x8876086CU);
 } // namespace gpu_value
 
 // A colour as four floats (D3DCOLORVALUE: red, green, blue, alpha).

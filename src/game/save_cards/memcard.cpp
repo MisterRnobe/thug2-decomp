@@ -6,6 +6,12 @@
 #include <string_view>
 #include <cstring>
 #include <array>
+#ifdef __APPLE__
+#include <sys/stat.h>
+#include <memory>
+#include <uuid/uuid.h>
+#include "platform/run_log.h"
+#endif
 
 #include "engine/file/disk.h"
 #include "engine/file/disk_files.h"
@@ -19,6 +25,40 @@
 #include "platform/run_log.h"
 
 namespace save_cards {
+
+#ifdef __APPLE__
+struct PendingSave {
+    std::string temporary;
+    std::string destination;
+};
+
+namespace {
+std::string save_directory;
+}
+
+void set_save_directory(const char* directory)
+{
+    save_directory.clear();
+    if (directory && directory[0] == '/') {
+        save_directory = directory;
+        if (save_directory.back() != '/') save_directory += '/';
+        get_log("save directory: %s", directory);
+    }
+}
+
+// PC scripts refer to files as Save/name.ext. Only a single filename belongs on this card.
+static std::string save_path(std::string_view name)
+{
+    if (name.starts_with("Save/") || name.starts_with("Save\\")) {
+        name.remove_prefix(5);
+    }
+    if (save_directory.empty() || name.empty() || name.front() == '.' || name.size() >= kLabelBytes ||
+        name.find_first_of("/\\") != std::string_view::npos) {
+        return {};
+    }
+    return save_directory + std::string(name);
+}
+#endif
 
 namespace {
 
@@ -89,8 +129,7 @@ uint32_t FileLoad::seek_to(SeekTo seek)
 // 0x005BC840
 bool FileLoad::drain()
 {
-    fs::disk().flush(hdl_);
-    return true;
+    return fs::disk().flush(hdl_);
 }
 
 // 0x005BC850
@@ -108,7 +147,26 @@ int FileLoad::get_take_in(void* buffer, int size)
 }
 
 // 0x005BC8B0
-bool FileLoad::shut() { return fs::disk().close(hdl_); }
+bool FileLoad::shut(bool commit)
+{
+    bool ok = fs::disk().close(hdl_);
+#ifdef __APPLE__
+    if (pending_save_) {
+        if (ok && commit) {
+            ok = fs::disk().replace(pending_save_->temporary.c_str(), pending_save_->destination.c_str(), false);
+        }
+        if (!ok || !commit) {
+            fs::disk().remove(pending_save_->temporary.c_str());
+        }
+        get_log("save %s: %s", ok && commit ? "committed" : "discarded", pending_save_->destination.c_str());
+        delete pending_save_;
+        pending_save_ = nullptr;
+    }
+#else
+    (void)commit;
+#endif
+    return ok;
+}
 
 // 0x005BC9B0
 FileLoad* SaveCard::unseal(const char* name, int mode, int /*unused*/)
@@ -117,6 +175,17 @@ FileLoad* SaveCard::unseal(const char* name, int mode, int /*unused*/)
     if (!is_save_path(name)) { // NOT ORIGINAL (memcard.h)
         return nullptr;
     }
+#ifdef __APPLE__
+    std::string path = name ? save_path(name) : std::string{};
+    if (path.empty()) {
+        return nullptr;
+    }
+    struct stat status{};
+    if (::lstat(path.c_str(), &status) == 0 && S_ISLNK(status.st_mode)) {
+        return nullptr;
+    }
+    std::unique_ptr<PendingSave> pending;
+#else
     // (with '/' turned into '\')
     auto& path = path_buffer();
     const std::string_view text(name);
@@ -124,6 +193,7 @@ FileLoad* SaveCard::unseal(const char* name, int mode, int /*unused*/)
         const char character = i < text.size() ? core::at(text, i) : '\0';
         core::at(path, i) = character == '/' ? '\\' : character;
     }
+#endif
     fs::OpenSpec spec{.access = fs::Access::kRead, .sharing = fs::Sharing::kNone,
                       .disposition = fs::Disposition::kOpenExisting, .hint = fs::Hint::kNormal};
     switch (mode) {
@@ -142,7 +212,19 @@ FileLoad* SaveCard::unseal(const char* name, int mode, int /*unused*/)
         break;
     case kOpenWriteAlways:
         spec.access = fs::Access::kWrite;
+#ifdef __APPLE__
+        pending = std::make_unique<PendingSave>();
+        pending->destination = path;
+        uuid_t id;
+        uuid_generate_random(id);
+        char suffix[37];
+        uuid_unparse_lower(id, suffix);
+        path = save_directory + ".pending-" + suffix;
+        pending->temporary = path;
+        spec.disposition = fs::Disposition::kCreateNew;
+#else
         spec.disposition = fs::Disposition::kOpenAlways;
+#endif
         break;
     default:
         return nullptr;
@@ -156,8 +238,18 @@ FileLoad* SaveCard::unseal(const char* name, int mode, int /*unused*/)
         return nullptr;
     }
     FileLoad* file = new_file(handle, this);
-    fs::FileStat attributes; // (asked for, not used)
-    fs::disk().stat(path.data(), &attributes);
+    if (!file) {
+        fs::disk().close(handle);
+#ifdef __APPLE__
+        if (pending) {
+            fs::disk().remove(path.c_str());
+        }
+#endif
+        return nullptr;
+    }
+#ifdef __APPLE__
+    file->pending_save_ = pending.release();
+#endif
     return file;
 }
 
@@ -167,7 +259,12 @@ bool SaveCard::remove_file(const char* name)
     if (!is_save_path(name)) { // NOT ORIGINAL (memcard.h)
         return false;
     }
+#ifdef __APPLE__
+    const auto path = name ? save_path(name) : std::string{};
+    return !path.empty() && fs::disk().remove(path.c_str());
+#else
     return fs::disk().remove(name);
+#endif
 }
 
 // NOT ORIGINAL - see memcard.h.
@@ -243,14 +340,24 @@ int SaveCard::get_free_blocks() const
 // 0x005BCAE0
 bool SaveCard::list_save_files(const char* pattern, memory::ListNode* list)
 {
+#ifdef __APPLE__
+    const std::string mask = save_path(pattern);
+    if (mask.empty()) {
+        return false;
+    }
+    const char* path = mask.c_str();
+#else
     const char* path = path_buffer().data();
     text::format_to(path_buffer(), "Save\\%s", pattern); // (the original: up to MAX_PATH into the 128 bytes)
+#endif
     fs::list(path, [&](const fs::Found& found) {
-        if (found.folder) {
+        if (found.folder || found.name[0] == '.' || std::strlen(found.name) >= kLabelBytes) {
             return true;
         }
         FileLoad* file = new_file(nullptr, this);
-        // (no bounds: a long name runs into the fields after it, as in the original)
+        if (!file) {
+            return false;
+        }
         std::memcpy(file->label().data(), found.name, std::strlen(found.name) + 1);
         fs::LocalTime time;
         fs::disk().local_time(found.write_time, &time);
@@ -288,7 +395,7 @@ Hub::Hub()
 }
 
 // 0x005BC730 (one card, whichever port and slot)
-SaveCard* Hub::get_storage_slot(int /*unused*/, int /*unused*/) { return &save_device_; }
+SaveCard* Hub::get_storage_slot(int /*unused*/, int /*unused*/) { return save_device_.present() ? &save_device_ : nullptr; }
 
 // 0x005BC900
 Hub* create_manager(bool create)

@@ -1,3 +1,4 @@
+#include "engine/ui/ru_caption.h"
 // Script commands (CFunctions) for the script system itself, 0x00449D00-0x0044B7E0 (see script_cfuncs.h).
 
 #include "engine/script/script_cfuncs.h"
@@ -197,6 +198,7 @@ int format_text(script::Struct& results, script::Struct* params)
     std::array<char, kFormatTextBytes>& buffer = format_text_buffer();
     size_t used = 0;
     const std::string_view source(format);
+    ru_ui::Format localized(text_name ? format : nullptr);
     size_t position = 0;
     // (the format's character at i; its terminator and, for a lone '%' at the end, what the original read past it: 0)
     auto ch = [&](size_t offset) { return offset < source.size() ? ::core::at(source, offset) : '\0'; };
@@ -214,6 +216,8 @@ int format_text(script::Struct& results, script::Struct* params)
         constexpr size_t kNameSize = 0x2C;
         std::array<char, kNameSize> name{};
         size_t length = 0;
+        const size_t token_start = position;
+        const size_t argument_start = used;
         const char key = ch(position + 1);
         position += 2;
         if (key == '%') {
@@ -283,9 +287,12 @@ int format_text(script::Struct& results, script::Struct* params)
         default:
             break;
         }
+        localized.argument(source.substr(token_start, position - token_start),
+                           std::string_view(buffer.data() + argument_start, used - argument_start));
     }
     ::core::at(buffer, used) = '\0';
     if (text_name != 0U) {
+        localized.finish(buffer.data());
         results.append_word(text_name, buffer.data());
     }
     if (name_key_hash != 0U) {

@@ -1,3 +1,6 @@
+#ifdef IPAD_WATER_SNAPSHOT
+#include "render_mobile/water_snapshot.h"
+#endif
 // The PC flexible particle systems: see pc_flexible_particles.h.
 
 #include "render_pc/pc_flexible_particles.h"
@@ -18,6 +21,10 @@
 #include "render_pc/dynamic_vertices.h"
 #include "render_pc/rt_apart.h"
 #include "engine/gfx/gpu.h"
+#ifdef THUG2_IOS_LEGACY
+#include "render_mobile/particle_renderer.h"
+#include "engine/gfx/render_camera.h"
+#endif
 #include "engine/gfx/gpu_handles.h"
 #include "engine/gfx/mesh_formats.h"
 #include "render_pc/shader_slots.h"
@@ -114,6 +121,29 @@ struct QuadVertex {
 constexpr std::size_t kQuadVertexBytes = 0x18;
 
 static_assert(sizeof(QuadVertex) == kQuadVertexBytes, "layout must match the original");
+
+void draw_particle_quads(GpuVertexBuffer* buffer, unsigned first, unsigned stride, unsigned vertices, unsigned triangles,
+                         [[maybe_unused]] const SimpleMaterial* source=nullptr,
+                         [[maybe_unused]] unsigned segments=1, [[maybe_unused]] bool sheet=false)
+{
+#ifdef THUG2_IOS_LEGACY
+    if (mobile_particles::useMobileRenderer() && mobile_particles::outsideBuffer(
+            renderer().render_camera().position, buffer, first, stride, vertices))
+        return;
+    if (source && vertices == 2*triangles && vertices%4 == 0) {
+        using mobile_particles::GroupShape;
+        const auto shape = segments ? GroupShape::trail : sheet ? GroupShape::sheet : GroupShape::sprites;
+        if (mobile_particles::draw_grouped(buffer,first,vertices/4,stride,shape,
+                                            std::max(1u,segments),source->particleTexture)) return;
+    }
+    if (vertices == 2 * triangles &&
+        mobile_particles::draw_stream(mobile_particles::Shape::Quads, buffer, first, stride, triangles))
+        return;
+#endif
+    gpu().set_stream_source(0, buffer, 0, stride);
+    gpu().set_indices(quad_index_buffer());
+    gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first), 0, vertices, 0, triangles);
+}
 
 uint8_t clamped_byte(X87 value)
 {
@@ -337,6 +367,10 @@ PcNewFlatParticles::~PcNewFlatParticles() { free_material(material); }
 // 0x004BD680
 void PcNewFlatParticles::render()
 {
+#ifdef IPAD_ISOLATE
+    mobile_particles::CannonProbe probe{label(),0};
+    if(probe.skip())return;
+#endif
     if (particle_count() > 0) {
         maths::Vec4 right;
         maths::Vec4 u;
@@ -357,13 +391,13 @@ void PcNewFlatParticles::render()
             uint32_t quads = 0;
             if (index < particle_count()) {
                 for (;;) {
-                    auto life = static_cast<float>(X87(particle->age) / particle->lifetime);
-                    const X87 across =
-                        ((X87(core::at(particle->end_size_, 0)) - core::at(particle->start_size_, 0)) *
+                    auto life = static_cast<float>(static_cast<double>(particle->age) / particle->lifetime);
+                    double across =
+                        ((static_cast<double>(core::at(particle->end_size_, 0)) - core::at(particle->start_size_, 0)) *
                          life) +
                         core::at(particle->start_size_, 0);
-                    const X87 up =
-                        ((X87(core::at(particle->end_size_, 1)) - core::at(particle->start_size_, 1)) *
+                    double up =
+                        ((static_cast<double>(core::at(particle->end_size_, 1)) - core::at(particle->start_size_, 1)) *
                          life) +
                         core::at(particle->start_size_, 1);
                     float cx = 0.0F;
@@ -376,6 +410,12 @@ void PcNewFlatParticles::render()
                         cy = static_cast<float>(X87(place[1]) + at_point().y);
                         cz = static_cast<float>(X87(place[2]) + at_point().z);
                     }
+#ifdef THUG2_IOS_LEGACY
+                    const float scale = mobile_particles::scale(renderer().render_camera().position, cx, cy, cz,
+                                                                static_cast<float>(across), static_cast<float>(up));
+                    across *= scale;
+                    up *= scale;
+#endif
                     auto rx = static_cast<float>(right.x * across);
                     auto ry = static_cast<float>(right.y * across);
                     auto rz = static_cast<float>(right.z * across);
@@ -438,9 +478,25 @@ void PcNewFlatParticles::render()
             if (quads >= room - 4) {
                 break; // (full: the original stops here, undrawn)
             }
-            gpu().set_stream_source(0, buffer, 0, sizeof(QuadVertex));
-            gpu().set_indices(quad_index_buffer());
-            gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, quads * 4, 0, quads * 2);
+#ifdef THUG2_IOS_LEGACY
+#ifdef IPAD_WATER_SNAPSHOT
+            water_snapshot::label = label();
+            water_snapshot::texture = 0;
+            water_snapshot::ribbon = false;
+#endif
+            static_assert(sizeof(QuadVertex) == 24);
+            if (mobile_particles::useMobileRenderer() && mobile_particles::outsideBuffer(
+                    renderer().render_camera().position, buffer, first_vertex, sizeof(QuadVertex), quads*4))
+                continue;
+            if (!mobile_particles::draw_grouped(buffer,first_vertex,quads,sizeof(QuadVertex),
+                    mobile_particles::GroupShape::sprites,1,material->particleTexture) &&
+                !mobile_particles::draw_quads(buffer, first_vertex, quads))
+#endif
+            {
+                gpu().set_stream_source(0, buffer, 0, sizeof(QuadVertex));
+                gpu().set_indices(quad_index_buffer());
+                gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, quads * 4, 0, quads * 2);
+            }
             rt_apart::quads_drawn(first_vertex, quads * 2); // (not original - round PG: kept for the rays)
             renderer().count_draw(quads * 2);
         }
@@ -616,9 +672,7 @@ void PcFlatRibbonParticles::draw_ribbons(const std::array<X87, 3>& view_z, uint3
         if (vertices >= room - 4) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, sizeof(TrailVertex), vertices, triangles, material,segments()-1);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -732,9 +786,7 @@ void PcFlatRibbonParticles::render()
         if (vertices >= room - 4) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(QuadVertex));
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, sizeof(QuadVertex), vertices, triangles, material,0);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -890,7 +942,10 @@ void PcGlowParticles::render()
         const uint32_t triangles = (words >> 4) / 3; // (the original's count: a quarter of what it wrote)
         if (!engine_parts().suppress_draw()) {                // (rendering not skipped)
             renderer().count_draw(triangles);
-            gpu().draw_from_memory(GpuPrimitive::kTriangleList, triangles, buffer.data(), sizeof(TrailVertex));
+#ifdef THUG2_IOS_LEGACY
+            if (!mobile_particles::draw_triangles(buffer.data(), triangles))
+#endif
+                gpu().draw_from_memory(GpuPrimitive::kTriangleList, triangles, buffer.data(), sizeof(TrailVertex));
         }
     }
 }
@@ -957,8 +1012,13 @@ void PcLineParticles::render()
         if (vertices >= room - 2) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
-        gpu().draw(GpuPrimitive::kLineList, first_vertex, lines);
+#ifdef THUG2_IOS_LEGACY
+        if (!mobile_particles::draw_stream(mobile_particles::Shape::Lines, buffer, first_vertex, sizeof(TrailVertex), lines))
+#endif
+        {
+            gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
+            gpu().draw(GpuPrimitive::kLineList, first_vertex, lines);
+        }
         renderer().count_draw(lines);
     }
 }
@@ -1158,9 +1218,7 @@ void PcRibbonParticles::render()
         if (vertices >= room - 4) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, stride);
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, stride, vertices, triangles, material);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -1323,9 +1381,7 @@ void PcRibbonTrailParticles::render()
         if (vertices >= room - 4) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, sizeof(TrailVertex), vertices, triangles);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -1484,9 +1540,7 @@ void PcShadedParticles::render()
         if (vertices >= room - 4) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(QuadVertex));
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, sizeof(QuadVertex), vertices, triangles, material,0,(flag_bits() & kFlagRandomUvQuadrants)!=0);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -1622,8 +1676,13 @@ void PcSmoothParticles::render()
         if (vertices >= room - kSmoothParticleVertices) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(QuadVertex));
-        gpu().draw(GpuPrimitive::kTriangleList, first_vertex, triangles);
+#ifdef THUG2_IOS_LEGACY
+        if (!mobile_particles::draw_stream(mobile_particles::Shape::Triangles, buffer, first_vertex, sizeof(QuadVertex), triangles))
+#endif
+        {
+            gpu().set_stream_source(0, buffer, 0, sizeof(QuadVertex));
+            gpu().draw(GpuPrimitive::kTriangleList, first_vertex, triangles);
+        }
         rt_apart::list_drawn(first_vertex, triangles * 3); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -1773,9 +1832,7 @@ void PcSmoothRibbonParticles::render()
         if (vertices >= room - kSmoothRibbonVertices) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, sizeof(TrailVertex), vertices, triangles);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -1970,9 +2027,7 @@ void PcSmoothStarParticles::render()
         if (vertices >= room - kSmoothStarVertices) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, sizeof(TrailVertex), vertices, triangles);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -2140,9 +2195,7 @@ void PcStarParticles::render()
         if (vertices >= room - 4) {
             break;
         }
-        gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
-        gpu().set_indices(quad_index_buffer());
-        gpu().draw_indexed(GpuPrimitive::kTriangleList, static_cast<int32_t>(first_vertex), 0, vertices, 0, triangles);
+        draw_particle_quads(buffer, first_vertex, sizeof(TrailVertex), vertices, triangles);
         rt_apart::quads_drawn(first_vertex, triangles); // (not original - round PG: kept for the rays)
         renderer().count_draw(triangles);
     }
@@ -2439,8 +2492,13 @@ void PcGlowRibbonTrailParticles::render()
         gpu().set_render_state(GpuRenderState::kAlphaBlendEnable, 0);
     }
     os_layer::unlock_dynamic_vertices(total_vertices, sizeof(TrailVertex));
-    gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
-    gpu().draw(GpuPrimitive::kTriangleList, first_vertex, total_triangles);
+#ifdef THUG2_IOS_LEGACY
+    if (!mobile_particles::draw_stream(mobile_particles::Shape::Triangles, buffer, first_vertex, sizeof(TrailVertex), total_triangles))
+#endif
+    {
+        gpu().set_stream_source(0, buffer, 0, sizeof(TrailVertex));
+        gpu().draw(GpuPrimitive::kTriangleList, first_vertex, total_triangles);
+    }
     rt_apart::list_drawn(first_vertex, total_triangles * 3); // (not original - round PG: kept for the rays)
     gpu().set_render_state(GpuRenderState::kAlphaBlendEnable, 1);
     renderer().count_draw(total_triangles);

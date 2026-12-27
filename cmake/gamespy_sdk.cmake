@@ -362,8 +362,25 @@ add_library(gamespy_sdk STATIC EXCLUDE_FROM_ALL
     ${_gs}/gstats/gbucket.c ${_gs}/gstats/gstats.c
     ${_gs}/gcdkey/gcdkeyc.c ${_gs}/gcdkey/gcdkeys.c)
 target_include_directories(gamespy_sdk PUBLIC "${THUG2_GAMESPY_DIR}")
-target_compile_definitions(gamespy_sdk PRIVATE _CRT_SECURE_NO_WARNINGS _WINSOCK_DEPRECATED_NO_WARNINGS)
-target_link_libraries(gamespy_sdk PUBLIC ws2_32 bcrypt) # (bcrypt: gsiSecureRandom32)
+if(APPLE)
+    # Replace the Mac resolver: its pthread cancellation frees a stack address and races the DNS worker.
+    thug2_gamespy_replace(common/gsPlatformUtil.c "//struct is used in both threaded and non-threaded versions"
+        "#if !defined(_MACOSX) /* macOS uses the dispatch resolver */")
+    thug2_gamespy_replace(common/gsPlatformUtil.c "#endif // synch DNS lookup"
+        "#endif /* legacy resolver mode */\n#endif /* legacy resolver platform */")
+    thug2_gamespy_replace(ghttp/ghttpConnection.c "gsiCancelResolvingHostname(connection->handle);"
+        "gsiCancelResolvingHostname((connection->handle));\n        connection->handle = NULL;")
+    target_sources(gamespy_sdk PRIVATE "${PROJECT_SOURCE_DIR}/src/os_macos/gamespy_dns.c")
+    # gsPlatform.h derives the ghttp callback byte-count width from _INTEGRAL_MAX_BITS.
+    thug2_gamespy_replace(common/gsPlatform.h "0xffffffffffffffffui64" "0xffffffffffffffffULL")
+    thug2_gamespy_replace(ghttp/ghttpProcess.c "_atoi64(pStart)" "gsiStringToInt64(pStart)")
+    target_compile_definitions(gamespy_sdk PUBLIC _MACOSX _INTEGRAL_MAX_BITS=64 PRIVATE _strnicmp=strncasecmp)
+    target_compile_options(gamespy_sdk PRIVATE -include stdint.h)
+    set_target_properties(gamespy_sdk PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES)
+else()
+    target_compile_definitions(gamespy_sdk PRIVATE _CRT_SECURE_NO_WARNINGS _WINSOCK_DEPRECATED_NO_WARNINGS)
+    target_link_libraries(gamespy_sdk PUBLIC ws2_32)
+endif()
 if(MSVC)
     # (third-party C: its warnings aren't ours to fix - except a pointer cut to an int or an int widened to a pointer,
     # C4311 / C4312, which on x64 is a real bug: those are errors, so a new one can't slip in)

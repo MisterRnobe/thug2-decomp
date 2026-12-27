@@ -87,7 +87,12 @@ private:
     bool age_out_oldest();
 
     bool emitting{}; // +0x190
+#ifdef THUG2_IOS_LEGACY
+    bool aggregateDraw{}; // Last draw used only the burst envelope.
+    std::array<uint8_t, 2> unknown192{};
+#else
     std::array<uint8_t, 3> unknown191{};
+#endif
     int capacity{};          // +0x194: bursts (5)
     int live{};              // +0x198
     ParticleBurst* bursts{}; // +0x19C: a ring of `capacity`
